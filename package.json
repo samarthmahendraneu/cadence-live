@@ -1,9 +1,17 @@
 {
-  "name": "live-ai-copilot",
-  "version": "0.4.0",
+  "name": "cadence-live",
+  "version": "1.0.0",
+  "description": "Cadence — AI Production Studio & Loopback MCP/REST Bridge for Ableton Live 12",
   "type": "module",
   "main": "dist/extension.js",
+  "bin": {
+    "cadence": "./dist/cli.mjs"
+  },
+  "license": "MIT",
   "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "tsx scripts/lint.ts",
+    "test": "tsx --test \"tests/**/*.test.ts\"",
     "build": "tsc --noEmit && tsx build.ts",
     "start": "tsx build.ts && extensions-cli run",
     "package": "tsx build.ts --production && extensions-cli package"

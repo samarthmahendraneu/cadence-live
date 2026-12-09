@@ -1,0 +1,236 @@
+import type {
+  ChatMessage,
+  LLMProvider,
+  TokenUsage,
+  ToolDef,
+} from "./types.js";
+
+export interface AgentTool {
+  def: ToolDef;
+  handler: (args: Record<string, unknown>) => Promise<string>;
+}
+
+export interface AgentRunResult {
+  summary: string | null;
+  steps: number;
+  usage: TokenUsage;
+  aborted: boolean;
+}
+
+export function safeParseToolArguments(raw: string): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(raw || "{}") as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, error: "Tool arguments must be a JSON object" };
+    }
+    return { ok: true, value: parsed as Record<string, unknown> };
+  } catch (err) {
+    return { ok: false, error: `Invalid JSON arguments: ${(err as Error).message}` };
+  }
+}
+
+function addUsage(acc: TokenUsage, next?: TokenUsage): void {
+  if (!next) return;
+  acc.inputTokens += next.inputTokens;
+  acc.outputTokens += next.outputTokens;
+  acc.totalTokens += next.totalTokens;
+}
+
+export async function runAgent(opts: {
+  provider: LLMProvider;
+  messages: ChatMessage[];
+  tools: AgentTool[];
+  maxIterations?: number;
+  requireFirstTool?: boolean;
+  onProgress?: (label: string) => void;
+  signal?: AbortSignal;
+}): Promise<AgentRunResult> {
+  const messages: ChatMessage[] = [...opts.messages];
+  const defs = opts.tools.map((t) => t.def);
+  const maxIterations = opts.maxIterations ?? 10;
+  const usage: TokenUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+
+  for (let iter = 0; iter < maxIterations; iter++) {
+    if (opts.signal?.aborted) {
+      return { summary: null, steps: iter, usage, aborted: true };
+    }
+
+    const tool_choice = iter === 0 && (opts.requireFirstTool ?? true) ? "required" : "auto";
+    const response = await opts.provider.complete({
+      messages,
+      tools: defs,
+      tool_choice,
+      signal: opts.signal,
+    });
+    addUsage(usage, response.usage);
+
+    const calls = response.message.tool_calls ?? [];
+    if (calls.length === 0) {
+      return {
+        summary: response.message.content ?? null,
+        steps: iter,
+        usage,
+        aborted: false,
+      };
+    }
+
+    messages.push({
+      role: "assistant",
+      content: response.message.content ?? null,
+      tool_calls: calls,
+    });
+
+    for (const call of calls) {
+      if (opts.signal?.aborted) {
+        return { summary: null, steps: iter + 1, usage, aborted: true };
+      }
+
+      const tool = opts.tools.find((t) => t.def.function.name === call.function.name);
+      let content: string;
+      if (!tool) {
+        content = `Unknown tool "${call.function.name}". Available: ${defs.map((d) => d.function.name).join(", ")}`;
+      } else {
+        const parsed = safeParseToolArguments(call.function.arguments);
+        if (!parsed.ok) {
+          content = `Tool argument error for "${call.function.name}": ${parsed.error}. Retry with valid JSON.`;
+        } else {
+          try {
+            opts.onProgress?.(`Running ${call.function.name}…`);
+            content = await tool.handler(parsed.value);
+          } catch (err) {
+            content = `Tool "${call.function.name}" failed: ${(err as Error).message}`;
+          }
+        }
+      }
+
+      messages.push({
+        role: "tool",
+        tool_call_id: call.id,
+        name: call.function.name,
+        content,
+      });
+    }
+  }
+
+  return {
+    summary: `Stopped after reaching max agent iterations (${maxIterations}).`,
+    steps: maxIterations,
+    usage,
+    aborted: false,
+  };
+}
+
+/**
+ * Execute a single-goal generation turn where the model may call helper tools
+ * (like fetch_url) before calling a terminal tool (which completes the task).
+ */
+export async function runTerminalGeneration(opts: {
+  provider: LLMProvider;
+  messages: ChatMessage[];
+  terminalTools: ToolDef[];
+  helperTools?: AgentTool[];
+  maxHelperRounds?: number;
+  onProgress?: (label: string) => void;
+  signal?: AbortSignal;
+}): Promise<{
+  calls: Array<{ name: string; args: Record<string, unknown> }>;
+  usage: TokenUsage;
+  aborted: boolean;
+}> {
+  const terminalNames = new Set(opts.terminalTools.map((t) => t.function.name));
+  const helperTools = opts.helperTools ?? [];
+  const allDefs = [...opts.terminalTools, ...helperTools.map((h) => h.def)];
+  const messages: ChatMessage[] = [...opts.messages];
+  const maxRounds = opts.maxHelperRounds ?? 6;
+  const usage: TokenUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+
+  let helperRoundsUsed = 0;
+
+  for (let iter = 0; iter < maxRounds + 2; iter++) {
+    if (opts.signal?.aborted) {
+      return { calls: [], usage, aborted: true };
+    }
+
+    const useHelpers = helperTools.length > 0 && helperRoundsUsed < maxRounds;
+    const tools = useHelpers ? allDefs : opts.terminalTools;
+    const tool_choice = useHelpers ? "auto" : "required";
+
+    const response = await opts.provider.complete({
+      messages,
+      tools,
+      tool_choice,
+      signal: opts.signal,
+    });
+    addUsage(usage, response.usage);
+
+    const calls = response.message.tool_calls ?? [];
+    const terminalCalls = calls.filter((c) => terminalNames.has(c.function.name));
+
+    if (terminalCalls.length > 0) {
+      const parsedCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+      const errors: Array<{ id: string; name: string; error: string }> = [];
+
+      for (const tc of terminalCalls) {
+        const parsed = safeParseToolArguments(tc.function.arguments);
+        if (parsed.ok) {
+          parsedCalls.push({ name: tc.function.name, args: parsed.value });
+        } else {
+          errors.push({ id: tc.id, name: tc.function.name, error: parsed.error });
+        }
+      }
+
+      if (errors.length === 0) {
+        return { calls: parsedCalls, usage, aborted: false };
+      }
+
+      // Feed JSON parse error back to model so it can self-correct once
+      messages.push({ role: "assistant", content: response.message.content ?? null, tool_calls: calls });
+      for (const tc of calls) {
+        const err = errors.find((e) => e.id === tc.id);
+        messages.push({
+          role: "tool",
+          tool_call_id: tc.id,
+          name: tc.function.name,
+          content: err ? `Error: ${err.error}. Please return valid JSON.` : "Ignored until errors fixed.",
+        });
+      }
+      continue;
+    }
+
+    const helperCalls = calls.filter((c) => helperTools.some((h) => h.def.function.name === c.function.name));
+    if (helperCalls.length > 0 && helperRoundsUsed < maxRounds) {
+      helperRoundsUsed++;
+      messages.push({ role: "assistant", content: response.message.content ?? null, tool_calls: calls });
+
+      for (const call of helperCalls) {
+        const helper = helperTools.find((h) => h.def.function.name === call.function.name)!;
+        const parsed = safeParseToolArguments(call.function.arguments);
+        let result: string;
+        if (!parsed.ok) {
+          result = parsed.error;
+        } else {
+          try {
+            opts.onProgress?.(`Running ${call.function.name}…`);
+            result = await helper.handler(parsed.value);
+          } catch (err) {
+            result = `Failed: ${(err as Error).message}`;
+          }
+        }
+        messages.push({
+          role: "tool",
+          tool_call_id: call.id,
+          name: call.function.name,
+          content: result,
+        });
+      }
+      continue;
+    }
+
+    if (response.message.content) {
+      messages.push({ role: "assistant", content: response.message.content });
+    }
+    helperRoundsUsed = maxRounds; // Next turn forces required terminal tool
+  }
+
+  throw new Error("Model did not invoke a required output tool within allowed rounds.");
+}

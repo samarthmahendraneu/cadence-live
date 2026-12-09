@@ -1,4 +1,10 @@
 node_modules/
 dist/
+*.ablx
 .env
-*.js.map
+.env.*
+!.env.example
+.DS_Store
+coverage/
+.tmp/
+*.log
