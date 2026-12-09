@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cadence Snapshots</title>
+  <style>
+    :root {
+      --bg:          hsl(0, 0%, 21%);
+      --bg-deep:     hsl(0, 0%, 14%);
+      --text:        hsl(0, 0%, 80%);
+      --text-dim:    hsl(0, 0%, 50%);
+      --border:      hsl(0, 0%, 8%);
+      --accent:      hsl(31, 100%, 67%);
+      --accent-text: hsl(0, 0%, 7%);
+      --btn-bg:      hsl(0, 0%, 16%);
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "AbletonSansSmall", ui-sans-serif, system-ui, sans-serif;
+      font-size: 11px;
+    }
+    body { display: flex; flex-direction: column; padding: 14px; gap: 10px; }
+    h1 { font-size: 13px; font-weight: 600; }
+    .sub { font-size: 10px; color: var(--text-dim); }
+    .list {
+      flex: 1;
+      overflow-y: auto;
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .item {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      padding: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .item-meta { font-size: 9.5px; color: var(--text-dim); margin-top: 2px; }
+    button {
+      font: inherit;
+      font-size: 10.5px;
+      height: 22px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--btn-bg);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+    .footer { display: flex; justify-content: flex-end; }
+  </style>
+</head>
+<body>
+  <div>
+    <h1>Session Time-Machine Snapshots</h1>
+    <p class="sub">Saved atomically with SHA-256 verification before every Cadence edit</p>
+  </div>
+  <div class="list" id="list"></div>
+  <div class="footer">
+    <button type="button" id="closeBtn">Close</button>
+  </div>
+  <script>
+    window.__CADENCE_DATA__ = /*__CADENCE_DATA__*/null;
+    const data = window.__CADENCE_DATA__ || {};
+    const isWebKit = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.live;
+    const isWebView2 = window.chrome && window.chrome.webview;
+
+    function closeWith(res) {
+      const payload = { method: "close_and_send", params: [JSON.stringify(res)] };
+      if (isWebKit) window.webkit.messageHandlers.live.postMessage(payload);
+      else if (isWebView2) window.chrome.webview.postMessage(payload);
+    }
+
+    const listEl = document.getElementById("list");
+    const snaps = Array.isArray(data.snapshots) ? data.snapshots : [];
+    if (snaps.length === 0) {
+      const empty = document.createElement("div");
+      empty.style.padding = "12px";
+      empty.style.color = "var(--text-dim)";
+      empty.textContent = "No snapshots saved yet. Snapshots are created automatically when Cadence edits your set.";
+      listEl.appendChild(empty);
+    } else {
+      snaps.forEach((s) => {
+        const row = document.createElement("div");
+        row.className = "item";
+        const left = document.createElement("div");
+        const title = document.createElement("div");
+        title.textContent = s.command + " — " + s.summary;
+        const meta = document.createElement("div");
+        meta.className = "item-meta";
+        meta.textContent = s.createdAt + " · " + s.trackCount + " tracks · " + s.clipCount + " clips";
+        left.appendChild(title);
+        left.appendChild(meta);
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn-primary";
+        btn.textContent = "Restore";
+        btn.addEventListener("click", () => closeWith({ action: "restore", id: s.id }));
+
+        row.appendChild(left);
+        row.appendChild(btn);
+        listEl.appendChild(row);
+      });
+    }
+
+    document.getElementById("closeBtn").addEventListener("click", () => closeWith({ action: "close" }));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeWith({ action: "close" });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cadence</title>
+  <style>
+    :root {
+      --bg:           hsl(0, 0%, 21%);
+      --bg-deep:      hsl(0, 0%, 15%);
+      --input-bg:     hsl(0, 0%, 12%);
+      --text:         hsl(0, 0%, 78%);
+      --text-dim:     hsl(0, 0%, 48%);
+      --border:       hsl(0, 0%, 8%);
+      --accent:       hsl(31, 100%, 67%);
+      --accent-text:  hsl(0, 0%, 7%);
+      --btn-bg:       hsl(0, 0%, 16%);
+      --btn-hover:    hsl(0, 0%, 13%);
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "AbletonSansSmall", ui-sans-serif, system-ui, sans-serif;
+      font-size: 11.5px;
+      -webkit-font-smoothing: antialiased;
+    }
+    body { display: flex; flex-direction: column; padding: 14px; gap: 10px; }
+    .top-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .title-wrap { display: flex; align-items: center; gap: 8px; }
+    .badge {
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      color: var(--accent);
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 9.5px;
+      cursor: pointer;
+    }
+    .title-wrap h1 { font-size: 13px; font-weight: 600; }
+    .subtitle { font-size: 10px; color: var(--text-dim); margin-top: 2px; }
+    .meta-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    select {
+      background: var(--input-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      font: inherit;
+      font-size: 10px;
+      padding: 3px 6px;
+      border-radius: 4px;
+      max-width: 240px;
+    }
+    .hints { display: flex; flex-wrap: wrap; gap: 4px; }
+    .hint {
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      color: var(--text-dim);
+      font-size: 9.5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .hint:hover { color: var(--text); border-color: var(--text-dim); }
+    textarea {
+      flex: 1;
+      resize: none;
+      background: var(--input-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px;
+      font: inherit;
+      font-size: 11.5px;
+      line-height: 1.5;
+      outline: none;
+      min-height: 84px;
+    }
+    textarea:focus { border-color: var(--text-dim); }
+    textarea::placeholder { color: var(--text-dim); }
+    .footer { display: flex; align-items: center; justify-content: space-between; }
+    .shortcut { font-size: 9.5px; color: var(--text-dim); }
+    .buttons { display: flex; gap: 6px; }
+    button {
+      font: inherit;
+      font-size: 11px;
+      height: 24px;
+      padding: 0 13px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .btn-cancel { background: var(--btn-bg); color: var(--text); }
+    .btn-cancel:hover { background: var(--btn-hover); }
+    .btn-submit { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+    .btn-submit:disabled { opacity: 0.4; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+  <div class="top-bar">
+    <div class="title-wrap">
+      <div>
+        <h1 id="title">Cadence</h1>
+        <p class="subtitle" id="subtitle">Describe what you want to create or sculpt</p>
+      </div>
+    </div>
+    <button class="badge" id="modelBadge" type="button" title="Open Cadence Settings"></button>
+  </div>
+
+  <div class="meta-row">
+    <div class="hints" id="hints"></div>
+    <select id="historySelect" title="Recent prompts" style="display:none">
+      <option value="">Recent prompts…</option>
+    </select>
+  </div>
+
+  <textarea id="prompt" placeholder="Describe musical direction, rhythm, harmony, or sound design..." autofocus></textarea>
+
+  <div class="footer">
+    <span class="shortcut">Cmd/Ctrl+Enter to run · Esc to cancel</span>
+    <div class="buttons">
+      <button class="btn-cancel" type="button" id="cancelBtn">Cancel</button>
+      <button class="btn-submit" type="button" id="submitBtn" disabled>Run</button>
+    </div>
+  </div>
+
+  <script>
+    window.__CADENCE_DATA__ = /*__CADENCE_DATA__*/null;
+    const data = window.__CADENCE_DATA__ || {};
+    const isWebKit = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.live;
+    const isWebView2 = window.chrome && window.chrome.webview;
+
+    function closeWith(result) {
+      const payload = { method: "close_and_send", params: [JSON.stringify(result)] };
+      if (isWebKit) window.webkit.messageHandlers.live.postMessage(payload);
+      else if (isWebView2) window.chrome.webview.postMessage(payload);
+    }
+
+    const titleEl = document.getElementById("title");
+    const subEl = document.getElementById("subtitle");
+    const badgeEl = document.getElementById("modelBadge");
+    const promptEl = document.getElementById("prompt");
+    const submitBtn = document.getElementById("submitBtn");
+    const cancelBtn = document.getElementById("cancelBtn");
+    const hintsEl = document.getElementById("hints");
+    const historyEl = document.getElementById("historySelect");
+
+    if (data.title) titleEl.textContent = data.title;
+    if (data.subtitle) subEl.textContent = data.subtitle;
+    badgeEl.textContent = (data.provider || "openai") + " · " + (data.model || "gpt-4.1") + " ⚙";
+
+    const hints = Array.isArray(data.hints) && data.hints.length > 0 ? data.hints : [
+      "Add chord extensions (7ths, 9ths)",
+      "Lock a groovy bassline to the kick",
+      "Humanize velocities & add ghost notes",
+      "Make it warmer and slightly saturated"
+    ];
+
+    hints.forEach((h) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "hint";
+      chip.textContent = h;
+      chip.addEventListener("click", () => {
+        promptEl.value = h;
+        submitBtn.disabled = false;
+        promptEl.focus();
+      });
+      hintsEl.appendChild(chip);
+    });
+
+    if (Array.isArray(data.history) && data.history.length > 0) {
+      historyEl.style.display = "inline-block";
+      data.history.forEach((item) => {
+        const opt = document.createElement("option");
+        opt.value = item;
+        opt.textContent = item.length > 42 ? item.slice(0, 42) + "…" : item;
+        historyEl.appendChild(opt);
+      });
+      historyEl.addEventListener("change", () => {
+        if (historyEl.value) {
+          promptEl.value = historyEl.value;
+          submitBtn.disabled = false;
+          promptEl.focus();
+        }
+      });
+    }
+
+    promptEl.addEventListener("input", () => {
+      submitBtn.disabled = promptEl.value.trim().length === 0;
+    });
+
+    badgeEl.addEventListener("click", () => closeWith({ prompt: null, openSettings: true }));
+    cancelBtn.addEventListener("click", () => closeWith({ prompt: null }));
+    submitBtn.addEventListener("click", () => {
+      const text = promptEl.value.trim();
+      if (text) closeWith({ prompt: text });
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeWith({ prompt: null });
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        const text = promptEl.value.trim();
+        if (text) closeWith({ prompt: text });
+      }
+    });
+
+    promptEl.focus();
+  </script>
+</body>
+</html>

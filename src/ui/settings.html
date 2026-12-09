@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cadence Settings</title>
+  <style>
+    :root {
+      --bg:          hsl(0, 0%, 21%);
+      --bg-deep:     hsl(0, 0%, 15%);
+      --input-bg:    hsl(0, 0%, 12%);
+      --text:        hsl(0, 0%, 80%);
+      --text-dim:    hsl(0, 0%, 50%);
+      --border:      hsl(0, 0%, 8%);
+      --accent:      hsl(31, 100%, 67%);
+      --accent-text: hsl(0, 0%, 7%);
+      --btn-bg:      hsl(0, 0%, 16%);
+      --ok:          #52c47d;
+      --warn:        #f5a623;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "AbletonSansSmall", ui-sans-serif, system-ui, sans-serif;
+      font-size: 11px;
+    }
+    body { display: flex; flex-direction: column; padding: 14px; gap: 10px; overflow-y: auto; }
+    h1 { font-size: 13px; font-weight: 600; }
+    .sub { font-size: 10px; color: var(--text-dim); }
+    .card {
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      padding: 10px;
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .card-title { font-size: 11px; font-weight: 600; color: var(--accent); }
+    .grid { display: grid; grid-template-columns: 120px 1fr; gap: 6px 10px; align-items: center; }
+    label { color: var(--text-dim); font-size: 10.5px; }
+    input, select, textarea {
+      background: var(--input-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 4px 7px;
+      font: inherit;
+      border-radius: 3px;
+      width: 100%;
+    }
+    .row { display: flex; align-items: center; gap: 6px; }
+    .check-row { display: flex; align-items: center; gap: 8px; font-size: 10.5px; }
+    .check-row input { width: auto; }
+    .status-pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 9.5px;
+      background: var(--input-bg);
+      border: 1px solid var(--border);
+    }
+    .status-on { color: var(--ok); }
+    .status-off { color: var(--warn); }
+    pre {
+      background: var(--input-bg);
+      border: 1px solid var(--border);
+      padding: 6px;
+      font-size: 9.5px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .footer { display: flex; justify-content: space-between; align-items: center; margin-top: auto; padding-top: 6px; }
+    .buttons { display: flex; gap: 6px; }
+    button {
+      font: inherit;
+      font-size: 10.5px;
+      height: 24px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--btn-bg);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+    .toast { font-size: 10px; color: var(--ok); min-height: 14px; }
+  </style>
+</head>
+<body>
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <h1>Cadence Settings & Bridge</h1>
+      <p class="sub">Persisted locally with 0600 permissions · Env vars override saved values</p>
+    </div>
+    <span class="status-pill" id="bridgeStatusPill">Bridge: Stopped</span>
+  </div>
+
+  <div class="card">
+    <div class="card-title">AI Model Provider</div>
+    <div class="grid">
+      <label for="provider">Provider</label>
+      <select id="provider">
+        <option value="openai">OpenAI (api.openai.com)</option>
+        <option value="anthropic">Anthropic Claude</option>
+        <option value="gemini">Google Gemini</option>
+        <option value="openrouter">OpenRouter</option>
+        <option value="ollama">Ollama (Local LLM)</option>
+        <option value="custom">Custom OpenAI-Compatible</option>
+      </select>
+
+      <label for="model">Model</label>
+      <input id="model" type="text" placeholder="e.g. gpt-4.1">
+
+      <label for="apiKey">API Key</label>
+      <input id="apiKey" type="password" placeholder="Leave blank to keep existing key (or use env var)">
+
+      <label for="baseUrl">Base URL</label>
+      <input id="baseUrl" type="text">
+
+      <label for="timeoutMs">Timeout (ms)</label>
+      <input id="timeoutMs" type="number" min="3000" max="300000">
+    </div>
+    <label class="check-row">
+      <input type="checkbox" id="allowWebFetch">
+      Allow external web reference fetching (SSRF-guarded, public IPs only)
+    </label>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Loopback MCP (2025-03-26) & REST Bridge</div>
+    <label class="check-row">
+      <input type="checkbox" id="bridgeEnabled">
+      Enable local MCP/REST Bridge (127.0.0.1 loopback only)
+    </label>
+    <div class="grid">
+      <label for="bridgePort">Port</label>
+      <input id="bridgePort" type="number" min="1024" max="65535">
+
+      <label>Admin Token</label>
+      <div class="row">
+        <input id="adminToken" type="text" readonly>
+        <button type="button" id="copyAdminBtn">Copy</button>
+      </div>
+
+      <label>Read-Only Token</label>
+      <div class="row">
+        <input id="roToken" type="text" readonly>
+        <button type="button" id="copyRoBtn">Copy</button>
+      </div>
+    </div>
+    <div class="row" style="justify-content:space-between">
+      <button type="button" id="rotateBtn">Rotate Tokens on Save</button>
+      <button type="button" id="copyMcpSnippetBtn">Copy Claude/Cursor MCP Config</button>
+    </div>
+    <pre id="mcpSnippet"></pre>
+  </div>
+
+  <div class="footer">
+    <span class="toast" id="toast"></span>
+    <div class="buttons">
+      <button type="button" id="cancelBtn">Cancel</button>
+      <button type="button" id="testBtn">Save & Test Connection</button>
+      <button type="button" class="btn-primary" id="saveBtn">Save</button>
+    </div>
+  </div>
+
+  <script>
+    window.__CADENCE_DATA__ = /*__CADENCE_DATA__*/null;
+    const data = window.__CADENCE_DATA__ || {};
+    const defaults = {
+      openai: { model: "gpt-4.1", baseUrl: "https://api.openai.com/v1" },
+      anthropic: { model: "claude-sonnet-4-20250514", baseUrl: "https://api.anthropic.com/v1" },
+      gemini: { model: "gemini-2.5-flash", baseUrl: "https://generativelanguage.googleapis.com/v1beta" },
+      openrouter: { model: "openai/gpt-4.1", baseUrl: "https://openrouter.ai/api/v1" },
+      ollama: { model: "llama3.1", baseUrl: "http://127.0.0.1:11434/v1" },
+      custom: { model: "gpt-4.1", baseUrl: "http://127.0.0.1:1234/v1" }
+    };
+
+    const isWebKit = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.live;
+    const isWebView2 = window.chrome && window.chrome.webview;
+    function closeWith(res) {
+      const payload = { method: "close_and_send", params: [JSON.stringify(res)] };
+      if (isWebKit) window.webkit.messageHandlers.live.postMessage(payload);
+      else if (isWebView2) window.chrome.webview.postMessage(payload);
+    }
+
+    const providerEl = document.getElementById("provider");
+    const modelEl = document.getElementById("model");
+    const apiKeyEl = document.getElementById("apiKey");
+    const baseUrlEl = document.getElementById("baseUrl");
+    const timeoutEl = document.getElementById("timeoutMs");
+    const allowWebEl = document.getElementById("allowWebFetch");
+    const bridgeEl = document.getElementById("bridgeEnabled");
+    const portEl = document.getElementById("bridgePort");
+    const adminTokenEl = document.getElementById("adminToken");
+    const roTokenEl = document.getElementById("roToken");
+    const snippetEl = document.getElementById("mcpSnippet");
+    const pillEl = document.getElementById("bridgeStatusPill");
+    const toastEl = document.getElementById("toast");
+
+    let rotateTokens = false;
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      setTimeout(() => { if (toastEl.textContent === msg) toastEl.textContent = ""; }, 2600);
+    }
+
+    async function copyText(txt, label) {
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast("Copied " + label);
+      } catch {
+        showToast("Clipboard unavailable — select and copy manually");
+      }
+    }
+
+    function updateSnippet() {
+      const port = Number(portEl.value) || 38421;
+      const snippet = {
+        mcpServers: {
+          cadence: {
+            command: "npx",
+            args: ["-y", "cadence-live", "mcp-stdio", "--url", "http://127.0.0.1:" + port + "/mcp", "--token", adminTokenEl.value]
+          }
+        }
+      };
+      snippetEl.textContent = JSON.stringify(snippet, null, 2);
+    }
+
+    providerEl.value = data.provider || "openai";
+    modelEl.value = data.model || defaults[providerEl.value].model;
+    baseUrlEl.value = data.baseUrl || defaults[providerEl.value].baseUrl;
+    timeoutEl.value = data.timeoutMs || 45000;
+    allowWebEl.checked = Boolean(data.allowWebFetch);
+    bridgeEl.checked = Boolean(data.bridgeEnabled);
+    portEl.value = data.bridgePort || 38421;
+    adminTokenEl.value = data.bridgeAdminToken || "";
+    roTokenEl.value = data.bridgeReadOnlyToken || "";
+    if (data.apiKeyConfigured) {
+      apiKeyEl.placeholder = "Configured (" + (data.apiKeyMasked || "hidden") + ") — enter new key to replace";
+    }
+
+    if (data.bridgeRunning) {
+      pillEl.textContent = "Bridge: Running on " + (data.bridgeUrl || "127.0.0.1");
+      pillEl.className = "status-pill status-on";
+    } else {
+      pillEl.textContent = "Bridge: Stopped";
+      pillEl.className = "status-pill status-off";
+    }
+
+    updateSnippet();
+
+    providerEl.addEventListener("change", () => {
+      const d = defaults[providerEl.value];
+      if (d) {
+        modelEl.value = d.model;
+        baseUrlEl.value = d.baseUrl;
+      }
+    });
+    portEl.addEventListener("input", updateSnippet);
+
+    document.getElementById("copyAdminBtn").addEventListener("click", () => copyText(adminTokenEl.value, "admin token"));
+    document.getElementById("copyRoBtn").addEventListener("click", () => copyText(roTokenEl.value, "read-only token"));
+    document.getElementById("copyMcpSnippetBtn").addEventListener("click", () => copyText(snippetEl.textContent, "MCP config"));
+    document.getElementById("rotateBtn").addEventListener("click", () => {
+      rotateTokens = true;
+      showToast("Tokens will rotate when you click Save");
+    });
+
+    function collect(testConnection) {
+      return {
+        action: testConnection ? "test" : "save",
+        patch: {
+          provider: providerEl.value,
+          model: modelEl.value.trim(),
+          ...(apiKeyEl.value.trim() ? { apiKey: apiKeyEl.value.trim() } : {}),
+          baseUrl: baseUrlEl.value.trim(),
+          timeoutMs: Number(timeoutEl.value) || 45000,
+          allowWebFetch: allowWebEl.checked,
+          bridgeEnabled: bridgeEl.checked,
+          bridgePort: Number(portEl.value) || 38421,
+          rotateTokens
+        }
+      };
+    }
+
+    document.getElementById("cancelBtn").addEventListener("click", () => closeWith({ action: "cancel" }));
+    document.getElementById("saveBtn").addEventListener("click", () => closeWith(collect(false)));
+    document.getElementById("testBtn").addEventListener("click", () => closeWith(collect(true)));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeWith({ action: "cancel" });
+    });
+  </script>
+</body>
+</html>

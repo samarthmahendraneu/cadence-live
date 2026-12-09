@@ -1,22 +1,109 @@
 import { initialize, type ActivationContext } from "@ableton-extensions/sdk";
+import { CadenceBridgeServer } from "./bridge/server.js";
+import { buildArrangementCommand, rearrangeArrangementCommand } from "./commands/arrangement.js";
+import { withErrorUI, type CommandRuntime } from "./commands/context.js";
+import { analyzeAudioTrackCommand, mixDoctorCommand } from "./commands/mix-doctor.js";
+import {
+  buildSongCommand,
+  editClipCommand,
+  generateClipCommand,
+  generateTakesCommand,
+} from "./commands/midi-commands.js";
+import {
+  analyzeSessionCommand,
+  exportClipMidiCommand,
+  fillArrangementSelectionCommand,
+  fillClipSlotSelectionCommand,
+  manageSnapshotsCommand,
+} from "./commands/session-tools.js";
+import { settingsCommand } from "./commands/settings.js";
+import { soundDesignDeviceCommand, soundDesignTrackCommand } from "./commands/sound-design.js";
 import { ConfigManager } from "./core/config.js";
+import { SkillRegistry } from "./core/skills/registry.js";
 import { SnapshotStore } from "./core/snapshots/store.js";
 import { RealLiveHost } from "./live/adapter.js";
-import { buildSessionContext } from "./live/context-builder.js";
 
 export function activate(activation: ActivationContext): void {
   const sdkCtx = initialize(activation, "1.0.0");
   const host = new RealLiveHost(sdkCtx);
   const configManager = new ConfigManager(host.environment.storageDirectory);
-  const { config } = configManager.load();
+  const { config, quarantinedFile } = configManager.load();
+
+  if (quarantinedFile) {
+    console.warn(`[Cadence] Corrupt config.json quarantined to ${quarantinedFile}; using safe defaults.`);
+  }
+
   const snapshots = new SnapshotStore(configManager.storageDir);
+  const skills = new SkillRegistry(configManager.storageDir);
+  const bridge = new CadenceBridgeServer(host, snapshots, config);
 
-  host.registerCommand("cadence.status", () => {
-    const overview = buildSessionContext(host.song);
-    console.log(`[Cadence] Active (${config.provider}/${config.model})\n${overview}`);
-    console.log(`[Cadence] Snapshots available: ${snapshots.list().length}`);
-  });
+  const runtime: CommandRuntime = {
+    host,
+    configManager,
+    snapshots,
+    skills,
+    bridgeControl: bridge,
+  };
 
-  void host.ui.registerContextMenuAction("Scene", "Cadence: Status", "cadence.status");
-  console.log(`[Cadence] v1.0.0 Phase 1 core initialized (${config.provider}/${config.model}).`);
+  if (config.bridgeEnabled) {
+    bridge
+      .start()
+      .then(({ url }) => console.log(`[Cadence] Loopback MCP/REST bridge listening on ${url}`))
+      .catch((err) => console.error("[Cadence] Failed to start loopback bridge:", (err as Error).message));
+  }
+
+  // Graceful teardown hooks
+  const shutdown = () => {
+    void bridge.stop();
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+
+  // Register commands (every command surfaces errors cleanly via UI modal)
+  host.registerCommand("cadence.editClip", withErrorUI(runtime, "Edit Clip", (arg) => editClipCommand(runtime, arg)));
+  host.registerCommand("cadence.generateClip", withErrorUI(runtime, "Generate Clip", (arg) => generateClipCommand(runtime, arg)));
+  host.registerCommand("cadence.generateTakes", withErrorUI(runtime, "Generate Takes", (arg) => generateTakesCommand(runtime, arg)));
+  host.registerCommand("cadence.buildSong", withErrorUI(runtime, "Build Song Starter", () => buildSongCommand(runtime)));
+  host.registerCommand("cadence.soundDesignDevice", withErrorUI(runtime, "Design Sound", (arg) => soundDesignDeviceCommand(runtime, arg)));
+  host.registerCommand("cadence.soundDesignTrack", withErrorUI(runtime, "Design FX Chain", (arg) => soundDesignTrackCommand(runtime, arg)));
+  host.registerCommand("cadence.analyzeAudio", withErrorUI(runtime, "Audio DSP Analysis", (arg) => analyzeAudioTrackCommand(runtime, arg)));
+  host.registerCommand("cadence.mixDoctor", withErrorUI(runtime, "Mix Doctor", () => mixDoctorCommand(runtime)));
+  host.registerCommand("cadence.analyzeSession", withErrorUI(runtime, "Analyze Session", () => analyzeSessionCommand(runtime)));
+  host.registerCommand("cadence.buildArrangement", withErrorUI(runtime, "Build Arrangement", () => buildArrangementCommand(runtime)));
+  host.registerCommand("cadence.rearrangeArrangement", withErrorUI(runtime, "Rearrange Clips", () => rearrangeArrangementCommand(runtime)));
+  host.registerCommand("cadence.fillArrangementSelection", withErrorUI(runtime, "Fill Selection", (arg) => fillArrangementSelectionCommand(runtime, arg)));
+  host.registerCommand("cadence.fillClipSlotSelection", withErrorUI(runtime, "Fill Slots", (arg) => fillClipSlotSelectionCommand(runtime, arg)));
+  host.registerCommand("cadence.exportClipMidi", withErrorUI(runtime, "Export .mid", (arg) => exportClipMidiCommand(runtime, arg)));
+  host.registerCommand("cadence.snapshots", withErrorUI(runtime, "Snapshots", () => manageSnapshotsCommand(runtime)));
+  host.registerCommand("cadence.settings", withErrorUI(runtime, "Settings", () => settingsCommand(runtime)));
+
+  // Context menu registration across all supported Live 12 scopes
+  void host.ui.registerContextMenuAction("MidiClip", "Cadence: Edit this clip", "cadence.editClip");
+  void host.ui.registerContextMenuAction("MidiClip", "Cadence: Generate 3 Take variations", "cadence.generateTakes");
+  void host.ui.registerContextMenuAction("MidiClip", "Cadence: Export clip (.mid)", "cadence.exportClipMidi");
+
+  void host.ui.registerContextMenuAction("MidiTrack", "Cadence: Generate clip", "cadence.generateClip");
+  void host.ui.registerContextMenuAction("MidiTrack", "Cadence: Generate 3 Take variations", "cadence.generateTakes");
+  void host.ui.registerContextMenuAction("MidiTrack", "Cadence: Design sound (full chain)", "cadence.soundDesignTrack");
+
+  void host.ui.registerContextMenuAction("AudioTrack", "Cadence: Analyze Audio (DSP & Transients)", "cadence.analyzeAudio");
+  void host.ui.registerContextMenuAction("AudioTrack", "Cadence: Design FX chain", "cadence.soundDesignTrack");
+  void host.ui.registerContextMenuAction("AudioClip", "Cadence: Analyze Audio (DSP & Transients)", "cadence.analyzeAudio");
+
+  void host.ui.registerContextMenuAction("Simpler", "Cadence: Design sound", "cadence.soundDesignDevice");
+  void host.ui.registerContextMenuAction("DrumRack", "Cadence: Design sound", "cadence.soundDesignDevice");
+
+  void host.ui.registerContextMenuAction("Scene", "Cadence: Build multi-track song starter", "cadence.buildSong");
+  void host.ui.registerContextMenuAction("Scene", "Cadence: Mix & Gain-Stage Doctor", "cadence.mixDoctor");
+  void host.ui.registerContextMenuAction("Scene", "Cadence: Analyze full session", "cadence.analyzeSession");
+  void host.ui.registerContextMenuAction("Scene", "Cadence: Build arrangement + Cue Points", "cadence.buildArrangement");
+  void host.ui.registerContextMenuAction("Scene", "Cadence: Rearrange clips", "cadence.rearrangeArrangement");
+  void host.ui.registerContextMenuAction("Scene", "Cadence: Snapshots / Time-Machine", "cadence.snapshots");
+  void host.ui.registerContextMenuAction("Scene", "Cadence: Settings & MCP Bridge", "cadence.settings");
+
+  void host.ui.registerContextMenuAction("MidiTrack.ArrangementSelection", "Cadence: Fill selection", "cadence.fillArrangementSelection");
+  void host.ui.registerContextMenuAction("AudioTrack.ArrangementSelection", "Cadence: Fill / Analyze selection", "cadence.fillArrangementSelection");
+  void host.ui.registerContextMenuAction("ClipSlotSelection", "Cadence: Fill selected slots", "cadence.fillClipSlotSelection");
+
+  console.log(`[Cadence] v1.0.0 ready (${config.provider}/${config.model}).`);
 }

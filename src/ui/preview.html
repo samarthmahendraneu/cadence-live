@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Confirm Action</title>
+  <style>
+    :root {
+      --bg:          hsl(0, 0%, 21%);
+      --bg-deep:     hsl(0, 0%, 14%);
+      --text:        hsl(0, 0%, 80%);
+      --text-dim:    hsl(0, 0%, 50%);
+      --border:      hsl(0, 0%, 8%);
+      --accent:      hsl(31, 100%, 67%);
+      --accent-text: hsl(0, 0%, 7%);
+      --btn-bg:      hsl(0, 0%, 16%);
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "AbletonSansSmall", ui-sans-serif, system-ui, sans-serif;
+      font-size: 11.5px;
+    }
+    body { display: flex; flex-direction: column; padding: 14px; gap: 10px; }
+    h1 { font-size: 13px; font-weight: 600; }
+    .sub { font-size: 10px; color: var(--text-dim); margin-top: 2px; }
+    .box {
+      flex: 1;
+      overflow-y: auto;
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      padding: 10px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+    }
+    .buttons { display: flex; justify-content: flex-end; gap: 6px; }
+    button {
+      font: inherit;
+      font-size: 11px;
+      height: 24px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--btn-bg);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .btn-confirm { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div>
+    <h1 id="title">Confirm Changes</h1>
+    <p class="sub" id="subtitle">A snapshot backup is saved automatically before applying.</p>
+  </div>
+  <div class="box" id="body"></div>
+  <div class="buttons">
+    <button type="button" id="cancelBtn">Cancel</button>
+    <button type="button" class="btn-confirm" id="confirmBtn">Apply Changes</button>
+  </div>
+  <script>
+    window.__CADENCE_DATA__ = /*__CADENCE_DATA__*/null;
+    const data = window.__CADENCE_DATA__ || {};
+    const isWebKit = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.live;
+    const isWebView2 = window.chrome && window.chrome.webview;
+    function closeWith(confirmed) {
+      const payload = { method: "close_and_send", params: [JSON.stringify({ confirmed })] };
+      if (isWebKit) window.webkit.messageHandlers.live.postMessage(payload);
+      else if (isWebView2) window.chrome.webview.postMessage(payload);
+    }
+    document.getElementById("title").textContent = data.title || "Confirm Changes";
+    if (data.subtitle) document.getElementById("subtitle").textContent = data.subtitle;
+    document.getElementById("body").textContent = data.body || "";
+    if (data.confirmLabel) document.getElementById("confirmBtn").textContent = data.confirmLabel;
+
+    document.getElementById("cancelBtn").addEventListener("click", () => closeWith(false));
+    document.getElementById("confirmBtn").addEventListener("click", () => closeWith(true));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeWith(false);
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) closeWith(true);
+    });
+  </script>
+</body>
+</html>

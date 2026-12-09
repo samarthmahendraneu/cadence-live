@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cadence Report</title>
+  <style>
+    :root {
+      --bg:          hsl(0, 0%, 21%);
+      --bg-deep:     hsl(0, 0%, 14%);
+      --text:        hsl(0, 0%, 80%);
+      --text-dim:    hsl(0, 0%, 50%);
+      --border:      hsl(0, 0%, 8%);
+      --accent:      hsl(31, 100%, 67%);
+      --accent-text: hsl(0, 0%, 7%);
+      --btn-bg:      hsl(0, 0%, 16%);
+      --err:         #ff6b6b;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "AbletonSansSmall", ui-sans-serif, system-ui, sans-serif;
+      font-size: 11.5px;
+    }
+    body { display: flex; flex-direction: column; padding: 14px; gap: 10px; }
+    h1 { font-size: 13px; font-weight: 600; }
+    h1.error { color: var(--err); }
+    .sub { font-size: 10px; color: var(--text-dim); margin-top: 2px; }
+    .box {
+      flex: 1;
+      overflow-y: auto;
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      padding: 12px;
+      line-height: 1.6;
+      font-size: 11px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .footer { display: flex; justify-content: space-between; align-items: center; }
+    .toast { font-size: 10px; color: #52c47d; }
+    .buttons { display: flex; gap: 6px; }
+    button {
+      font: inherit;
+      font-size: 11px;
+      height: 24px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--btn-bg);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div>
+    <h1 id="title">Cadence Report</h1>
+    <p class="sub" id="subtitle"></p>
+  </div>
+  <div class="box" id="body"></div>
+  <div class="footer">
+    <span class="toast" id="toast"></span>
+    <div class="buttons">
+      <button type="button" id="copyBtn">Copy</button>
+      <button type="button" class="btn-primary" id="closeBtn">Close</button>
+    </div>
+  </div>
+  <script>
+    window.__CADENCE_DATA__ = /*__CADENCE_DATA__*/null;
+    const data = window.__CADENCE_DATA__ || {};
+    const isWebKit = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.live;
+    const isWebView2 = window.chrome && window.chrome.webview;
+
+    function closeModal() {
+      const payload = { method: "close_and_send", params: [JSON.stringify({ closed: true })] };
+      if (isWebKit) window.webkit.messageHandlers.live.postMessage(payload);
+      else if (isWebView2) window.chrome.webview.postMessage(payload);
+    }
+
+    const titleEl = document.getElementById("title");
+    titleEl.textContent = data.title || "Cadence Report";
+    if (data.isError) titleEl.classList.add("error");
+    document.getElementById("subtitle").textContent = data.subtitle || "";
+    document.getElementById("body").textContent = data.body || "";
+
+    document.getElementById("copyBtn").addEventListener("click", async () => {
+      const toast = document.getElementById("toast");
+      try {
+        await navigator.clipboard.writeText(data.body || "");
+        toast.textContent = "Copied to clipboard";
+      } catch {
+        toast.textContent = "Copy unavailable in this WebView";
+      }
+      setTimeout(() => { toast.textContent = ""; }, 2400);
+    });
+
+    document.getElementById("closeBtn").addEventListener("click", closeModal);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" || e.key === "Enter") closeModal();
+    });
+  </script>
+</body>
+</html>
