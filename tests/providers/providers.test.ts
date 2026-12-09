@@ -171,34 +171,51 @@ test("runAgent feeds malformed JSON tool arguments back to model instead of cras
   assert.equal(out.summary, "All done");
 });
 
-test("OpenAICompat sends reasoning_effort='none' for gpt-6.2-sol with tools and retries on reasoning_effort errors", async () => {
-  const seenPayloads: Array<Record<string, unknown>> = [];
+test("OpenAICompat routes gpt-6.2-sol with tools to /responses and falls back on /v1/responses errors", async () => {
+  const seenRequests: Array<{ url: string; body: Record<string, unknown> }> = [];
   const server = http.createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
-    seenPayloads.push(body);
+    seenRequests.push({ url: req.url ?? "", body });
 
-    if (body.reasoning_effort !== "none") {
+    if (req.url === "/chat/completions") {
       res.writeHead(400, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
           error: {
             message:
-              "Function tools with reasoning_effort are not supported for this model in /v1/chat/completions. Set reasoning_effort to 'none'.",
+              "Function tools with reasoning_effort are not supported for this model in /v1/chat/completions. Use /v1/responses.",
           },
         }),
       );
       return;
     }
 
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({
-        model: body.model,
-        choices: [{ message: { content: "ok-with-tools" } }],
-      }),
-    );
+    if (req.url === "/responses") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          model: body.model,
+          output: [
+            {
+              type: "function_call",
+              call_id: "call_resp_1",
+              name: "echo",
+              arguments: '{"ok":true}',
+            },
+            {
+              type: "message",
+              content: [{ type: "output_text", text: "ok-via-responses" }],
+            },
+          ],
+          usage: { input_tokens: 12, output_tokens: 8, total_tokens: 20 },
+        }),
+      );
+      return;
+    }
+
+    res.writeHead(404).end();
   });
 
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -209,7 +226,7 @@ test("OpenAICompat sends reasoning_effort='none' for gpt-6.2-sol with tools and 
   };
 
   try {
-    // 1) gpt-6.2-sol proactively sets reasoning_effort='none' on first request
+    // 1) gpt-6.2-sol routes directly to /responses and converts assistant+tool history cleanly
     const solRes = await createProvider({
       ...createDefaultConfig(),
       provider: "openai",
@@ -217,14 +234,30 @@ test("OpenAICompat sends reasoning_effort='none' for gpt-6.2-sol with tools and 
       apiKey: "sk-test-1234567890",
       baseUrl: `http://127.0.0.1:${port}`,
     }).complete({
-      messages: [{ role: "user", content: "hi" }],
+      messages: [
+        { role: "system", content: "Studio system prompt" },
+        { role: "user", content: "hi" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [{ id: "tc_1", type: "function", function: { name: "echo", arguments: "{}" } }],
+        },
+        { role: "tool", tool_call_id: "tc_1", content: '{"ok":1}' },
+      ],
       tools: [sampleTool],
     });
-    assert.equal(solRes.message.content, "ok-with-tools");
-    assert.equal(seenPayloads.length, 1);
-    assert.equal(seenPayloads[0]!.reasoning_effort, "none");
+    assert.equal(solRes.message.content, "ok-via-responses");
+    assert.equal(solRes.message.tool_calls?.[0]?.function.name, "echo");
+    assert.equal(solRes.message.tool_calls?.[0]?.id, "call_resp_1");
+    assert.equal(solRes.usage?.totalTokens, 20);
+    assert.equal(seenRequests.length, 1);
+    assert.equal(seenRequests[0]!.url, "/responses");
+    assert.equal(seenRequests[0]!.body.instructions, "Studio system prompt");
+    const inputItems = seenRequests[0]!.body.input as Array<Record<string, unknown>>;
+    assert.equal(inputItems.some((x) => x.type === "function_call" && x.call_id === "tc_1"), true);
+    assert.equal(inputItems.some((x) => x.type === "function_call_output" && x.call_id === "tc_1"), true);
 
-    // 2) Unknown future reasoning model falls back automatically on HTTP 400 reasoning_effort error
+    // 2) Unknown future reasoning model falls back automatically from /chat/completions -> /responses
     const fallbackRes = await createProvider({
       ...createDefaultConfig(),
       provider: "openai",
@@ -235,10 +268,10 @@ test("OpenAICompat sends reasoning_effort='none' for gpt-6.2-sol with tools and 
       messages: [{ role: "user", content: "hi" }],
       tools: [sampleTool],
     });
-    assert.equal(fallbackRes.message.content, "ok-with-tools");
-    assert.equal(seenPayloads.length, 3);
-    assert.equal(seenPayloads[1]!.reasoning_effort, undefined);
-    assert.equal(seenPayloads[2]!.reasoning_effort, "none");
+    assert.equal(fallbackRes.message.content, "ok-via-responses");
+    assert.equal(seenRequests.length, 3);
+    assert.equal(seenRequests[1]!.url, "/chat/completions");
+    assert.equal(seenRequests[2]!.url, "/responses");
   } finally {
     await new Promise<void>((r) => server.close(() => r()));
   }
