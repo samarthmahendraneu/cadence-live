@@ -4,6 +4,8 @@
 
 Built natively on the **Ableton Extensions SDK (`1.0.0-beta.0`)** — **no mandatory external daemons or paid APIs required.** Drop `Cadence-2.0.0.ablx` into Ableton Live 12 Suite, open the **Side-by-Side Web Studio** (`http://127.0.0.1:38421/studio`) alongside Live without blocking playback, or run **`cadence chat`** from your terminal — and optionally enable the bundled `CadenceOSC` Python Remote Script to unlock transport play/stop, clip/scene launching, automation envelopes, and Live Browser loading.
 
+> **Honest Live Testing Status:** End-to-end live Ableton Live 12 Beta sessions (building sampled UK Drill beats, `DECAP DTK 1 Kit` racks, mono-glide `Simpler` 808s, and 32-bar arrangements) have **only been verified live with `gpt-6.2-sol` so far**. OpenAI, Anthropic, Gemini, OpenRouter, and Ollama adapters are implemented and pass automated unit/mock tests, but have not yet been live-verified in-DAW — please share test reports in [Issues](.github/ISSUE_TEMPLATE/model_compatibility.md) or [Discussions](docs/COMMUNITY_STARTER.md)!
+
 ---
 
 ## What Changed in v2.0 (Driven by 20-Producer Deep Simulation)
@@ -98,7 +100,7 @@ Measured locally on Apple Silicon macOS (Node v24.10.0) running `npm test` and `
 
 | Verification Suite / Benchmark | Measured Result |
 |---|---|
-| **Automated Test Suite (`npm test`)** | **43 / 43 passing** (`0` failed, `0` skipped — unit, DSP, SMF, OSC UDP, Web Studio, CLI & regression suites) |
+| **Automated Test Suite (`npm test`)** | **47 / 47 passing** (`0` failed, `0` skipped — unit, DSP, SMF, Library Indexer, OSC UDP, Web Studio, CLI & regression suites) |
 | **Polyphonic MIDI Validator (10,000 notes)** | **14.07 ms** (`710,934 notes/sec`) |
 | **Broadcast Stereo DSP + Key/Chords (5s 48kHz, 938 KB)** | **60.98 ms** (`15.0 MB/sec`) |
 | **Symbolic Music Critic (1,000 clip evaluations)** | **10.97 ms** (`91,151 clips/sec`) |
@@ -110,8 +112,18 @@ Measured locally on Apple Silicon macOS (Node v24.10.0) running `npm test` and `
 
 ## Security & Honest Caveats
 
+- **Live Model Verification Baseline:** End-to-end live Ableton Live 12 Beta testing has **only been run with `gpt-6.2-sol`**. If you test Claude, Gemini, OpenAI, OpenRouter, or Ollama live inside Ableton, submit a [Model Compatibility Report](.github/ISSUE_TEMPLATE/model_compatibility.md).
 - **Fail-Closed Security (`SECURITY.md`):** Web fetch (`allowWebFetch`), Loopback Bridge (`bridgeEnabled`), and UDP OSC (`oscEnabled`) are **disabled by default**. `localCompact` blocks any non-loopback LLM endpoint. `/studio` serves static HTML with zero embedded secrets; Bearer tokens (`cad_adm_*` vs `cad_ro_*`) stay in `sessionStorage` only and never appear in HTML or logs.
 - **SDK Boundary & Sidecar Caveat:** Ableton's Extensions SDK (`1.0.0-beta.0`) does not natively expose transport play/stop, automation envelopes, Browser `.adv`/VST loading, or post-FX Master bus capture (`renderPreFxAudio` renders track pre-FX only). Cadence exposes these capabilities **honestly**—via pre-FX audio telemetry natively and via the opt-in `CadenceOSC` / AbletonOSC UDP sidecar when installed and enabled.
+
+---
+
+## Community, Webpage, Prompt Kit & Roadmap
+
+- **Project Website (`docs/index.html`):** Clean KiroCrew-style showcase ready for GitHub Pages (`Settings → Pages → Deploy from branch main /docs`).
+- **Sample Prompt Kit ([`docs/PROMPT_KIT.md`](docs/PROMPT_KIT.md)):** Ready-to-copy UK Drill, Boom-Bap, 808 Glide, LUFS/Masking Audit, WAV Slicing, and `PRODUCER.md` templates.
+- **Public Roadmap ([`ROADMAP.md`](ROADMAP.md)) & Changelog ([`CHANGELOG.md`](CHANGELOG.md)):** Track v2.1 multi-model verification, sample root pitch detection, and v3.0 Studio Crew milestones.
+- **Open-Source Community ([`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [`docs/COMMUNITY_STARTER.md`](docs/COMMUNITY_STARTER.md)):** Structured Issue Templates, Discussions starter threads, and `good first issue` specs.
 
 ---
 
@@ -120,7 +132,7 @@ Measured locally on Apple Silicon macOS (Node v24.10.0) running `npm test` and `
 ```bash
 npm run typecheck          # Strict TypeScript check across src/, tests/, scripts/
 npm run lint               # Version sync (2.0.0) & source hygiene checks
-npm test                   # 43 unit, integration, OSC UDP, Web Studio, CLI & regression tests
+npm test                   # 47 unit, integration, Library Indexer, OSC UDP, Web Studio & regression tests
 npm run build              # Bundle dist/extension.cjs (CJS) + dist/cli.mjs (ESM)
 npm run package            # Build production Cadence-2.0.0.ablx archive
 bash scripts/bench_and_chaos.sh
@@ -131,4 +143,4 @@ bash scripts/bench_and_chaos.sh
 ## Attribution & License
 
 - **License:** [MIT](LICENSE) — Copyright (c) 2026 Samarth Mahendra.
-- **AI-Assisted Development Disclosure:** Cadence v1.0 and v2.0 architecture, DSP/MIDI engines, `cadence chat` TUI, Side-by-Side Web Studio, `CadenceOSC` sidecar, test suites, and documentation were developed with AI coding assistance and verified via automated TypeScript checks, 43 passing tests, real external clients, and benchmark/chaos suites.
+- **AI-Assisted Development Disclosure:** Cadence v1.0 and v2.0 architecture, DSP/MIDI engines, Library Indexer, `cadence chat` TUI, Side-by-Side Web Studio, `CadenceOSC` sidecar, test suites, and documentation were developed with AI coding assistance and verified via automated TypeScript checks, 47 passing tests, real external clients, benchmark/chaos suites, and live Ableton Live 12 Beta testing on `gpt-6.2-sol`.

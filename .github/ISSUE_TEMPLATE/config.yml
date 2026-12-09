@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions (Showcase, Help & Q&A)
+    url: https://github.com/samarthmahendraneu/AI-Copilot-Extension-Ableton/discussions
+    about: Ask questions, share Ableton tracks built with Cadence, or vote on v2.1+ roadmap priorities.
+  - name: Security Vulnerability Disclosure
+    url: https://github.com/samarthmahendraneu/AI-Copilot-Extension-Ableton/blob/main/SECURITY.md
+    about: Report security issues privately instead of opening a public issue.
