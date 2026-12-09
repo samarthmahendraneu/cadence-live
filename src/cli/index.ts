@@ -1,9 +1,15 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CadenceBridgeServer } from "../bridge/server.js";
-import { ConfigManager, sanitizeConfigForDisplay, type ProviderId } from "../core/config.js";
+import {
+  ConfigManager,
+  isProviderId,
+  parseBoolStrict,
+  sanitizeConfigForDisplay,
+  VALID_PROVIDERS,
+} from "../core/config.js";
 import { decodeMidiFile } from "../core/midi/smf.js";
-import { generateToken } from "../core/security.js";
+import { generateToken, redactSecrets } from "../core/security.js";
 import { SkillRegistry } from "../core/skills/registry.js";
 import { SnapshotStore } from "../core/snapshots/store.js";
 import { createDemoLiveHost } from "../live/adapter.js";
@@ -12,15 +18,66 @@ import { getCoreLibraryDir } from "../live/drum-kits.js";
 import { testProviderConnection } from "../providers/index.js";
 import { runMcpStdioBridge } from "./mcp-stdio.js";
 
-function getFlag(args: string[], name: string): string | undefined {
-  const idx = args.indexOf(name);
-  if (idx >= 0 && idx + 1 < args.length) return args[idx + 1];
-  const eq = args.find((a) => a.startsWith(`${name}=`));
-  return eq ? eq.slice(name.length + 1) : undefined;
+const VALUE_FLAGS = new Set([
+  "--storage-dir",
+  "--provider",
+  "--model",
+  "--api-key",
+  "--base-url",
+  "--timeout-ms",
+  "--allow-web",
+  "--bridge-enabled",
+  "--bridge-port",
+  "--host",
+  "--port",
+  "--token",
+  "--readonly-token",
+  "--url",
+]);
+
+interface ParsedArgs {
+  flags: Map<string, string | boolean>;
+  positionals: string[];
 }
 
-function hasFlag(args: string[], name: string): boolean {
-  return args.includes(name);
+function parseCliArgs(argv: string[]): ParsedArgs {
+  const flags = new Map<string, string | boolean>();
+  const positionals: string[] = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--") {
+      positionals.push(...argv.slice(i + 1));
+      break;
+    }
+    if (arg.startsWith("--")) {
+      const eqIdx = arg.indexOf("=");
+      if (eqIdx > 0) {
+        const key = arg.slice(0, eqIdx);
+        const val = arg.slice(eqIdx + 1);
+        flags.set(key, val);
+      } else if (VALUE_FLAGS.has(arg)) {
+        const next = argv[i + 1];
+        if (next === undefined || next.startsWith("--")) {
+          throw new Error(`Flag ${arg} requires a value`);
+        }
+        flags.set(arg, next);
+        i++;
+      } else {
+        flags.set(arg, true);
+      }
+    } else if (arg === "-h") {
+      flags.set("--help", true);
+    } else {
+      positionals.push(arg);
+    }
+  }
+  return { flags, positionals };
+}
+
+function formatHostForUrl(host: string): string {
+  const clean = host.trim().replace(/^\[|\]$/g, "");
+  return clean.includes(":") ? `[${clean}]` : clean;
 }
 
 function findExtensionHostBinary(): string | null {
@@ -28,7 +85,10 @@ function findExtensionHostBinary(): string | null {
     process.env.EXTENSION_HOST_PATH,
     "/Applications/Ableton Live 12 Suite.app/Contents/Helpers/ExtensionHost/ExtensionHostNodeModule.node",
     "/Applications/Ableton Live 12 Beta.app/Contents/Helpers/ExtensionHost/ExtensionHostNodeModule.node",
+    "/Applications/Ableton Live 12 Standard.app/Contents/Helpers/ExtensionHost/ExtensionHostNodeModule.node",
     "C:\\ProgramData\\Ableton\\Live 12 Suite\\Program\\ExtensionHost\\ExtensionHostNodeModule.node",
+    "C:\\ProgramData\\Ableton\\Live 12 Beta\\Program\\ExtensionHost\\ExtensionHostNodeModule.node",
+    "C:\\ProgramData\\Ableton\\Live 12 Standard\\Program\\ExtensionHost\\ExtensionHostNodeModule.node",
   ].filter((x): x is string => Boolean(x));
 
   for (const c of candidates) {
@@ -62,15 +122,49 @@ Usage:
 }
 
 async function main(): Promise<void> {
-  const args = process.argv.slice(2);
-  const cmd = args[0] ?? "help";
-  const sub = args[1] ?? "";
-  const asJson = hasFlag(args, "--json");
-  const storageOverride = getFlag(args, "--storage-dir");
-  const cfgMgr = new ConfigManager(storageOverride);
+  const rawArgs = process.argv.slice(2);
+  const asJson = rawArgs.includes("--json");
 
-  if (cmd === "help" || cmd === "--help" || cmd === "-h") {
-    printHelp();
+  let parsed: ParsedArgs;
+  try {
+    parsed = parseCliArgs(rawArgs);
+  } catch (err) {
+    const msg = (err as Error).message;
+    if (asJson) {
+      console.log(JSON.stringify({ ok: false, error: msg }));
+    } else {
+      console.error(msg);
+    }
+    process.exit(1);
+  }
+
+  const { flags, positionals } = parsed;
+  const cmd = positionals[0] ?? "help";
+  const sub = positionals[1] ?? "";
+  const strFlag = (name: string): string | undefined => {
+    const v = flags.get(name);
+    return typeof v === "string" ? v : undefined;
+  };
+  const boolFlag = (name: string): boolean => flags.get(name) === true;
+
+  const storageArg = strFlag("--storage-dir");
+  if (flags.has("--storage-dir") && (!storageArg || !storageArg.trim())) {
+    throw new Error("--storage-dir cannot be empty");
+  }
+  const cfgMgr = new ConfigManager(storageArg);
+
+  if (cmd === "help" || boolFlag("--help")) {
+    if (asJson) {
+      console.log(
+        JSON.stringify({
+          name: "cadence",
+          version: "1.0.0",
+          commands: ["status", "inspect", "doctor", "config", "bridge", "mcp-stdio", "snapshot", "midi", "skill"],
+        }),
+      );
+    } else {
+      printHelp();
+    }
     return;
   }
 
@@ -80,7 +174,7 @@ async function main(): Promise<void> {
     const out = {
       version: "1.0.0",
       configPath,
-      quarantinedFile,
+      quarantinedFile: quarantinedFile ?? null,
       config: sanitizeConfigForDisplay(config),
       snapshotCount: snaps.length,
     };
@@ -136,29 +230,62 @@ async function main(): Promise<void> {
     if (sub === "show") {
       const { config, configPath } = cfgMgr.load();
       const out = { configPath, ...sanitizeConfigForDisplay(config) };
-      console.log(asJson ? JSON.stringify(out, null, 2) : JSON.stringify(out, null, 2));
+      console.log(JSON.stringify(out, null, 2));
       return;
     }
     if (sub === "set") {
-      const provider = getFlag(args, "--provider") as ProviderId | undefined;
-      const model = getFlag(args, "--model");
-      const apiKey = getFlag(args, "--api-key");
-      const baseUrl = getFlag(args, "--base-url");
-      const timeoutMsRaw = getFlag(args, "--timeout-ms");
-      const allowWebRaw = getFlag(args, "--allow-web");
-      const bridgeEnabledRaw = getFlag(args, "--bridge-enabled");
-      const bridgePortRaw = getFlag(args, "--bridge-port");
-      const rotate = hasFlag(args, "--rotate-tokens");
+      const providerRaw = strFlag("--provider");
+      if (providerRaw !== undefined && !isProviderId(providerRaw)) {
+        throw new Error(`Invalid --provider "${providerRaw}". Valid: ${[...VALID_PROVIDERS].join(", ")}`);
+      }
+      const model = strFlag("--model");
+      const apiKey = strFlag("--api-key");
+      const baseUrl = strFlag("--base-url");
 
+      const timeoutMsRaw = strFlag("--timeout-ms");
+      let timeoutMs: number | undefined;
+      if (timeoutMsRaw !== undefined) {
+        timeoutMs = Number(timeoutMsRaw);
+        if (!Number.isFinite(timeoutMs) || timeoutMs < 3_000 || timeoutMs > 300_000) {
+          throw new Error("--timeout-ms must be a number between 3000 and 300000");
+        }
+      }
+
+      const allowWebRaw = strFlag("--allow-web");
+      let allowWebFetch: boolean | undefined;
+      if (allowWebRaw !== undefined) {
+        const parsedBool = parseBoolStrict(allowWebRaw);
+        if (parsedBool === null) throw new Error("--allow-web must be true or false");
+        allowWebFetch = parsedBool;
+      }
+
+      const bridgeEnabledRaw = strFlag("--bridge-enabled");
+      let bridgeEnabled: boolean | undefined;
+      if (bridgeEnabledRaw !== undefined) {
+        const parsedBool = parseBoolStrict(bridgeEnabledRaw);
+        if (parsedBool === null) throw new Error("--bridge-enabled must be true or false");
+        bridgeEnabled = parsedBool;
+      }
+
+      const bridgePortRaw = strFlag("--bridge-port");
+      let bridgePort: number | undefined;
+      if (bridgePortRaw !== undefined) {
+        bridgePort = Number(bridgePortRaw);
+        if (!Number.isInteger(bridgePort) || bridgePort < 1 || bridgePort > 65535) {
+          throw new Error("--bridge-port must be an integer between 1 and 65535");
+        }
+      }
+
+      const rotate = boolFlag("--rotate-tokens");
       const updated = cfgMgr.update({
-        ...(provider ? { provider } : {}),
-        ...(model ? { model } : {}),
+        ...(providerRaw ? { provider: providerRaw } : {}),
+        ...(model !== undefined ? { model } : {}),
         ...(apiKey !== undefined ? { apiKey } : {}),
-        ...(baseUrl ? { baseUrl } : {}),
-        ...(timeoutMsRaw ? { timeoutMs: Number(timeoutMsRaw) } : {}),
-        ...(allowWebRaw !== undefined ? { allowWebFetch: allowWebRaw === "true" } : {}),
-        ...(bridgeEnabledRaw !== undefined ? { bridgeEnabled: bridgeEnabledRaw === "true" } : {}),
-        ...(bridgePortRaw ? { bridgePort: Number(bridgePortRaw) } : {}),
+        ...(baseUrl !== undefined ? { baseUrl } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(allowWebFetch !== undefined ? { allowWebFetch } : {}),
+        ...(bridgeEnabled !== undefined ? { bridgeEnabled } : {}),
+        ...(bridgePort !== undefined ? { bridgePort } : {}),
         ...(rotate
           ? {
               bridgeAdminToken: generateToken("cad_adm"),
@@ -181,11 +308,18 @@ async function main(): Promise<void> {
 
   if (cmd === "bridge" && sub === "start") {
     const { config } = cfgMgr.load();
-    const hostArg = getFlag(args, "--host") ?? config.bridgeHost;
-    const portArg = getFlag(args, "--port") ? Number(getFlag(args, "--port")) : config.bridgePort;
-    const tokenArg = getFlag(args, "--token") ?? config.bridgeAdminToken;
-    const roTokenArg = getFlag(args, "--readonly-token") ?? config.bridgeReadOnlyToken;
-    const allowRemote = hasFlag(args, "--allow-remote") || config.bridgeAllowRemote;
+    const hostArg = strFlag("--host") ?? config.bridgeHost;
+    const portStr = strFlag("--port");
+    let portArg = config.bridgePort;
+    if (portStr !== undefined) {
+      portArg = Number(portStr);
+      if (!Number.isInteger(portArg) || portArg < 0 || portArg > 65535) {
+        throw new Error("--port must be an integer between 0 and 65535");
+      }
+    }
+    const tokenArg = strFlag("--token") ?? config.bridgeAdminToken;
+    const roTokenArg = strFlag("--readonly-token") ?? config.bridgeReadOnlyToken;
+    const allowRemote = boolFlag("--allow-remote") || config.bridgeAllowRemote;
 
     const liveHost = createDemoLiveHost(cfgMgr.storageDir);
     const snapshots = new SnapshotStore(cfgMgr.storageDir);
@@ -222,8 +356,8 @@ async function main(): Promise<void> {
 
   if (cmd === "mcp-stdio") {
     const { config } = cfgMgr.load();
-    const url = getFlag(args, "--url") ?? `http://${config.bridgeHost}:${config.bridgePort}/mcp`;
-    const token = getFlag(args, "--token") ?? config.bridgeAdminToken;
+    const url = strFlag("--url") ?? `http://${formatHostForUrl(config.bridgeHost)}:${config.bridgePort}/mcp`;
+    const token = strFlag("--token") ?? config.bridgeAdminToken;
     await runMcpStdioBridge({ url, token });
     return;
   }
@@ -236,7 +370,8 @@ async function main(): Promise<void> {
       return;
     }
     if (sub === "delete") {
-      const id = args[2] ?? "";
+      const id = positionals[2] ?? "";
+      if (!id) throw new Error("Usage: cadence snapshot delete <id>");
       const ok = store.delete(id);
       console.log(asJson ? JSON.stringify({ deleted: ok, id }) : ok ? `Deleted ${id}` : `Not found: ${id}`);
       if (!ok) process.exit(1);
@@ -246,7 +381,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "midi" && sub === "inspect") {
-    const filePath = args[2];
+    const filePath = positionals[2];
     if (!filePath) throw new Error("Provide path to a .mid file");
     const decoded = decodeMidiFile(fs.readFileSync(path.resolve(filePath)));
     console.log(
@@ -265,8 +400,8 @@ async function main(): Promise<void> {
       return;
     }
     if (sub === "install") {
-      const slug = args[2] ?? "";
-      const mdPath = args[3] ?? "";
+      const slug = positionals[2] ?? "";
+      const mdPath = positionals[3] ?? "";
       if (!slug || !mdPath) throw new Error("Usage: cadence skill install <slug> <file.md>");
       const content = fs.readFileSync(path.resolve(mdPath), "utf8");
       const saved = registry.installCustomSkill(slug, content);
@@ -276,11 +411,20 @@ async function main(): Promise<void> {
     throw new Error(`Unknown skill subcommand: "${sub}"`);
   }
 
-  printHelp();
+  if (asJson) {
+    console.log(JSON.stringify({ ok: false, error: `Unknown command: ${cmd}` }));
+  } else {
+    printHelp();
+  }
   process.exit(1);
 }
 
 main().catch((err) => {
-  console.error((err as Error).message);
+  const safe = redactSecrets((err as Error).message);
+  if (process.argv.includes("--json")) {
+    console.log(JSON.stringify({ ok: false, error: safe }));
+  } else {
+    console.error(safe);
+  }
   process.exit(1);
 });

@@ -131,7 +131,11 @@ export function humanizeVelocities(
 
   let prevLeadVel = -1;
   for (const cluster of clusters) {
-    const maxVel = Math.max(...cluster.notes.map((n) => n.velocity ?? 90));
+    let maxVel = 0;
+    for (const n of cluster.notes) {
+      const v = n.velocity ?? 90;
+      if (v > maxVel) maxVel = v;
+    }
     const clampedBase = Math.max(range[0], Math.min(range[1], maxVel));
     let delta = 0;
     if (clampedBase === prevLeadVel) {
@@ -173,20 +177,31 @@ export function clampMelodyDensity(
     byBar.set(bar, list);
   }
 
+  const maxNoteVel = (c: { notes: MidiNote[] }): number => {
+    let m = 0;
+    for (const n of c.notes) {
+      const v = n.velocity ?? 0;
+      if (v > m) m = v;
+    }
+    return m;
+  };
+
   const kept: MidiNote[] = [];
   for (const barClusters of byBar.values()) {
-    if (barClusters.length <= maxOnsetsPerBar) {
-      kept.push(...barClusters.flatMap((c) => c.notes));
-      continue;
+    const chosen =
+      barClusters.length <= maxOnsetsPerBar
+        ? barClusters
+        : [...barClusters]
+            .sort((a, b) => {
+              const aDown = Math.abs(a.startTime % 1) < 0.02 ? 1000 : 0;
+              const bDown = Math.abs(b.startTime % 1) < 0.02 ? 1000 : 0;
+              return (bDown + maxNoteVel(b)) - (aDown + maxNoteVel(a));
+            })
+            .slice(0, maxOnsetsPerBar);
+
+    for (const c of chosen) {
+      for (const n of c.notes) kept.push(n);
     }
-    const ranked = [...barClusters].sort((a, b) => {
-      const aDown = Math.abs(a.startTime % 1) < 0.02 ? 1000 : 0;
-      const bDown = Math.abs(b.startTime % 1) < 0.02 ? 1000 : 0;
-      const aVel = Math.max(...a.notes.map((n) => n.velocity ?? 0));
-      const bVel = Math.max(...b.notes.map((n) => n.velocity ?? 0));
-      return (bDown + bVel) - (aDown + aVel);
-    });
-    kept.push(...ranked.slice(0, maxOnsetsPerBar).flatMap((c) => c.notes));
   }
 
   return kept.sort((a, b) => a.startTime - b.startTime || a.pitch - b.pitch);

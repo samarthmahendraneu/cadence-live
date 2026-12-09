@@ -210,7 +210,8 @@ const TOOLS: McpToolSpec[] = [
         timeSignature: getSongTimeSignature(host.song),
         trackName: mc.name,
       });
-      return { filename: `${mc.name || "clip"}.mid`, byteLength: buf.length, base64: buf.toString("base64") };
+      const safeName = (mc.name || "clip").replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "clip";
+      return { filename: `${safeName}.mid`, byteLength: buf.length, base64: buf.toString("base64") };
     },
   },
   {
@@ -223,7 +224,9 @@ const TOOLS: McpToolSpec[] = [
       properties: { tempo: { type: "number" } },
     },
     execute: async (args, { host }) => {
-      const bpm = Math.max(20, Math.min(400, Number(args.tempo)));
+      const rawTempo = Number(args.tempo);
+      if (!Number.isFinite(rawTempo)) throw new Error("tempo must be a finite number");
+      const bpm = Math.max(20, Math.min(400, rawTempo));
       host.song.tempo = bpm;
       return { tempo: host.song.tempo };
     },
@@ -272,18 +275,37 @@ const TOOLS: McpToolSpec[] = [
         name: { type: "string" },
         start_beat: { type: "number" },
         duration_beats: { type: "number" },
-        notes: { type: "array" },
+        notes: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["pitch", "startTime", "duration"],
+            properties: {
+              pitch: { type: "number" },
+              startTime: { type: "number" },
+              duration: { type: "number" },
+              velocity: { type: "number" },
+              muted: { type: "boolean" },
+            },
+          },
+        },
         validate_scale: { type: "boolean" },
       },
     },
     execute: async (args, { host, snapshots }) => {
       const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
       if (!track || !track.createMidiClip) throw new Error(`MIDI track "${args.track_id}" not found`);
+      const rawStart = Number(args.start_beat);
+      const rawDur = Number(args.duration_beats);
+      if (!Number.isFinite(rawStart) || !Number.isFinite(rawDur)) {
+        throw new Error("start_beat and duration_beats must be finite numbers");
+      }
+      if (!Array.isArray(args.notes)) throw new Error("notes must be an array");
       await captureSessionSnapshot(host, snapshots, "mcp:create_midi_clip", `Before clip on "${track.name}"`);
 
-      const start = Math.max(0, Number(args.start_beat));
-      const dur = Math.max(0.25, Number(args.duration_beats));
-      const rawNotes = (args.notes ?? []) as MidiNote[];
+      const start = Math.max(0, rawStart);
+      const dur = Math.max(0.25, rawDur);
+      const rawNotes = args.notes as MidiNote[];
       const drum = isDrumTrack(track);
       const role = inferTrackRole(track.name, drum);
       const finalNotes =
@@ -318,16 +340,37 @@ const TOOLS: McpToolSpec[] = [
         lane_name: { type: "string" },
         start_beat: { type: "number" },
         duration_beats: { type: "number" },
-        notes: { type: "array" },
+        notes: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["pitch", "startTime", "duration"],
+            properties: {
+              pitch: { type: "number" },
+              startTime: { type: "number" },
+              duration: { type: "number" },
+              velocity: { type: "number" },
+              muted: { type: "boolean" },
+            },
+          },
+        },
       },
     },
     execute: async (args, { host }) => {
       const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      const rawStart = Number(args.start_beat);
+      const rawDur = Number(args.duration_beats);
+      if (!Number.isFinite(rawStart) || !Number.isFinite(rawDur)) {
+        throw new Error("start_beat and duration_beats must be finite numbers");
+      }
+      if (!Array.isArray(args.notes)) throw new Error("notes must be an array");
       const lane = await track.createTakeLane();
       if (typeof args.lane_name === "string" && args.lane_name.trim()) lane.name = args.lane_name.trim();
-      const clip = await lane.createMidiClip(Number(args.start_beat), Number(args.duration_beats));
-      clip.notes = (args.notes ?? []) as MidiNote[];
+      const clip = await lane.createMidiClip(Math.max(0, rawStart), Math.max(0.25, rawDur));
+      clip.notes = (args.notes as MidiNote[]).filter(
+        (n) => n && Number.isFinite(n.pitch) && Number.isFinite(n.startTime) && Number.isFinite(n.duration),
+      );
       return { laneId: lane.handleId, laneName: lane.name, clipId: clip.handleId, noteCount: clip.notes.length };
     },
   },
@@ -348,7 +391,10 @@ const TOOLS: McpToolSpec[] = [
       const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
       const track = all.find((t) => t.handleId === String(args.track_id));
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
-      const idx = args.index === undefined || Number(args.index) < 0 ? track.devices.length : Number(args.index);
+      const idx =
+        args.index === undefined || !Number.isFinite(Number(args.index)) || Number(args.index) < 0
+          ? track.devices.length
+          : Math.round(Number(args.index));
       const dev = await track.insertDevice(String(args.device_name), idx);
       return { handleId: dev.handleId, name: dev.name };
     },
@@ -362,14 +408,26 @@ const TOOLS: McpToolSpec[] = [
       required: ["track_id", "changes"],
       properties: {
         track_id: { type: "string" },
-        changes: { type: "array" },
+        changes: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["device_name", "param_name", "value"],
+            properties: {
+              device_name: { type: "string" },
+              param_name: { type: "string" },
+              value: { type: "number" },
+            },
+          },
+        },
       },
     },
     execute: async (args, { host }) => {
       const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
       const track = all.find((t) => t.handleId === String(args.track_id));
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
-      return applyDeviceParamChanges((args.changes ?? []) as ParamChange[], track.devices);
+      if (!Array.isArray(args.changes)) throw new Error("changes must be an array");
+      return applyDeviceParamChanges(args.changes as ParamChange[], track.devices);
     },
   },
   {
@@ -390,10 +448,20 @@ const TOOLS: McpToolSpec[] = [
       const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
       const track = all.find((t) => t.handleId === String(args.track_id));
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
-      if (args.volume !== undefined) await track.mixer.volume.setValue(Number(args.volume));
-      if (args.panning !== undefined) await track.mixer.panning.setValue(Number(args.panning));
+      if (args.volume !== undefined) {
+        const v = Number(args.volume);
+        if (!Number.isFinite(v)) throw new Error("volume must be finite");
+        await track.mixer.volume.setValue(v);
+      }
+      if (args.panning !== undefined) {
+        const p = Number(args.panning);
+        if (!Number.isFinite(p)) throw new Error("panning must be finite");
+        await track.mixer.panning.setValue(p);
+      }
       if (args.send_a !== undefined && track.mixer.sends[0]) {
-        await track.mixer.sends[0].setValue(Number(args.send_a));
+        const s = Number(args.send_a);
+        if (!Number.isFinite(s)) throw new Error("send_a must be finite");
+        await track.mixer.sends[0].setValue(s);
       }
       return {
         volume: await track.mixer.volume.getValue(),
@@ -411,7 +479,9 @@ const TOOLS: McpToolSpec[] = [
       properties: { time_beats: { type: "number" }, name: { type: "string" } },
     },
     execute: async (args, { host }) => {
-      const cp = await host.song.createCuePoint(Math.max(0, Number(args.time_beats)));
+      const rawTime = Number(args.time_beats);
+      if (!Number.isFinite(rawTime)) throw new Error("time_beats must be a finite number");
+      const cp = await host.song.createCuePoint(Math.max(0, rawTime));
       cp.name = String(args.name ?? "");
       return { handleId: cp.handleId, name: cp.name, time: cp.time };
     },
@@ -453,8 +523,8 @@ export async function handleMcpJsonRpc(
 
   const id = req.id ?? null;
 
-  // Notifications have no id (or notifications/* method) -> 202 Accepted
-  if (req.method.startsWith("notifications/") && req.id === undefined) {
+  // JSON-RPC 2.0 notifications (any request without an id) produce no body (202 Accepted)
+  if (req.id === undefined) {
     return { status: 202, body: null };
   }
 

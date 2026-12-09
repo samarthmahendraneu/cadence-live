@@ -157,6 +157,9 @@ export function buildScaleConstraint(song: LiveSong): string {
   ].join("\n");
 }
 
+const MAX_SESSION_CTX_CHARS = 18_000;
+const MAX_SIBLING_CTX_CHARS = 16_000;
+
 export function buildSessionContext(song: LiveSong): string {
   const sig = getSongTimeSignature(song);
   const bpb = beatsPerBar(sig);
@@ -176,12 +179,20 @@ export function buildSessionContext(song: LiveSong): string {
 
   if (song.cuePoints.length > 0) {
     lines.push("Cue Points:");
-    for (const cp of [...song.cuePoints].sort((a, b) => a.time - b.time)) {
+    for (const cp of [...song.cuePoints].sort((a, b) => a.time - b.time).slice(0, 32)) {
       lines.push(`  • "${cp.name || "(unnamed)"}" @ ${formatBarBeat(cp.time, sig)} (beat ${cp.time})`);
     }
   }
 
+  let charCount = lines.join("\n").length;
+  let truncatedTracks = 0;
+
   for (const track of song.tracks) {
+    if (charCount >= MAX_SESSION_CTX_CHARS) {
+      truncatedTracks++;
+      continue;
+    }
+    const trackLines: string[] = [];
     const typeLabel = track.kind === "midi" ? "MIDI" : track.kind === "audio" ? "Audio" : "Track";
     const flags = [
       track.mute ? "muted" : null,
@@ -191,32 +202,47 @@ export function buildSessionContext(song: LiveSong): string {
       .filter(Boolean)
       .join(", ");
     const devices = track.devices.map((d) => d.name).join(" -> ") || "none";
-    lines.push(`\n┌─ [${typeLabel}] "${track.name}" (id=${track.handleId}) ${flags ? `(${flags})` : ""}`);
-    lines.push(`│  Devices: ${devices} | Sends: ${track.mixer.sends.length} | Take Lanes: ${track.takeLanes.length}`);
+    trackLines.push(`\n┌─ [${typeLabel}] "${track.name}" (id=${track.handleId}) ${flags ? `(${flags})` : ""}`);
+    trackLines.push(`│  Devices: ${devices} | Sends: ${track.mixer.sends.length} | Take Lanes: ${track.takeLanes.length}`);
 
-    if (track.arrangementClips.length === 0) {
-      lines.push("│  Arrangement: (no clips)");
+    const arrClips = track.arrangementClips;
+    if (arrClips.length === 0) {
+      trackLines.push("│  Arrangement: (no clips)");
     } else {
-      lines.push(`│  Arrangement clips (${track.arrangementClips.length}):`);
-      for (const clip of track.arrangementClips) {
+      trackLines.push(`│  Arrangement clips (${arrClips.length}):`);
+      for (const clip of arrClips.slice(0, 12)) {
         const bars = (clip.duration / bpb).toFixed(1);
-        lines.push(
+        trackLines.push(
           `│    • "${clip.name}" @ ${formatBarBeat(clip.startTime, sig)} len=${clip.duration.toFixed(1)}b (${bars} bars)`,
         );
         if (clip.kind === "midi") {
-          const midi = clip as LiveMidiClip;
-          if (midi.notes.length > 0) {
-            const pitches = [...new Set(midi.notes.map((n) => pitchToName(n.pitch)))].slice(0, 12).join(" ");
-            lines.push(`│      Notes: ${midi.notes.length} [${pitches}]`);
+          const notes = (clip as LiveMidiClip).notes; // Read SDK getter once
+          if (notes.length > 0) {
+            const pitchSet = new Set<string>();
+            for (const n of notes) {
+              pitchSet.add(pitchToName(n.pitch));
+              if (pitchSet.size >= 12) break;
+            }
+            trackLines.push(`│      Notes: ${notes.length} [${[...pitchSet].join(" ")}]`);
           }
         }
       }
+      if (arrClips.length > 12) {
+        trackLines.push(`│    … +${arrClips.length - 12} more clips`);
+      }
     }
+    const block = trackLines.join("\n");
+    lines.push(block);
+    charCount += block.length + 1;
+  }
+
+  if (truncatedTracks > 0) {
+    lines.push(`\n… +${truncatedTracks} additional track(s) omitted to fit context budget`);
   }
 
   if (song.returnTracks.length > 0) {
     lines.push("\nReturn Tracks:");
-    for (const rt of song.returnTracks) {
+    for (const rt of song.returnTracks.slice(0, 8)) {
       lines.push(`  • "${rt.name}" devices=[${rt.devices.map((d) => d.name).join(", ") || "none"}]`);
     }
   }
@@ -242,52 +268,75 @@ export function buildSiblingContext(
   ];
 
   let hasAny = false;
+  let charCount = lines.join("\n").length;
+  let omittedTracks = 0;
 
   for (const track of song.tracks) {
     // Compare by unique Handle ID — never by track name!
     if (track.handleId === targetTrackHandleId) continue;
 
-    const overlapping = track.arrangementClips.filter(
-      (c) => c.startTime < regionEnd && c.endTime > regionStart,
-    );
-    const sessionClips = track.clipSlots
-      .map((cs) => cs.clip)
-      .filter((c): c is LiveMidiClip => c !== null && c.kind === "midi" && (c as LiveMidiClip).notes.length > 0);
-
-    if (overlapping.length === 0 && sessionClips.length === 0) continue;
-
-    if (track.kind === "audio") {
-      hasAny = true;
-      lines.push(`║  [Audio] "${track.name}"`);
-      for (const clip of overlapping) {
-        lines.push(
-          `║    • "${clip.name}" @ ${formatBarBeat(clip.startTime, sig)} len=${clip.duration.toFixed(1)}b`,
-        );
-      }
+    if (charCount >= MAX_SIBLING_CTX_CHARS) {
+      omittedTracks++;
       continue;
     }
 
-    const drum = isDrumTrack(track);
-    for (const clip of overlapping) {
-      if (clip.kind !== "midi") continue;
-      const midi = clip as LiveMidiClip;
-      if (midi.notes.length === 0) continue;
-      hasAny = true;
-      lines.push(`║  [${drum ? "Drums" : "MIDI"}] "${track.name}" (arrangement "${clip.name}")`);
-      const shown = midi.notes.slice(0, 32);
-      lines.push(
-        `║    Notes: ${shown.map((n) => `${pitchToName(n.pitch)}@${(n.startTime + clip.startTime - regionStart).toFixed(2)}`).join(" ")}`,
-      );
+    const overlapping = track.arrangementClips.filter(
+      (c) => c.startTime < regionEnd && c.endTime > regionStart,
+    );
+    const sessionClips: LiveMidiClip[] = [];
+    for (const cs of track.clipSlots) {
+      const c = cs.clip;
+      if (c && c.kind === "midi" && sessionClips.length < 4) {
+        const mc = c as LiveMidiClip;
+        if (mc.notes.length > 0) sessionClips.push(mc);
+      }
     }
 
-    for (const clip of sessionClips) {
+    if (overlapping.length === 0 && sessionClips.length === 0) continue;
+
+    const trackLines: string[] = [];
+    if (track.kind === "audio") {
       hasAny = true;
-      lines.push(`║  [${drum ? "Drums" : "MIDI"}] "${track.name}" (session "${clip.name}")`);
-      const shown = clip.notes.slice(0, 24);
-      lines.push(
-        `║    Notes: ${shown.map((n) => `${pitchToName(n.pitch)}@${n.startTime.toFixed(2)}`).join(" ")}`,
-      );
+      trackLines.push(`║  [Audio] "${track.name}"`);
+      for (const clip of overlapping.slice(0, 6)) {
+        trackLines.push(
+          `║    • "${clip.name}" @ ${formatBarBeat(clip.startTime, sig)} len=${clip.duration.toFixed(1)}b`,
+        );
+      }
+    } else {
+      const drum = isDrumTrack(track);
+      for (const clip of overlapping.slice(0, 6)) {
+        if (clip.kind !== "midi") continue;
+        const notes = (clip as LiveMidiClip).notes; // Read SDK getter once
+        if (notes.length === 0) continue;
+        hasAny = true;
+        trackLines.push(`║  [${drum ? "Drums" : "MIDI"}] "${track.name}" (arrangement "${clip.name}")`);
+        const shown = notes.slice(0, 24);
+        trackLines.push(
+          `║    Notes: ${shown.map((n) => `${pitchToName(n.pitch)}@${(n.startTime + clip.startTime - regionStart).toFixed(2)}`).join(" ")}`,
+        );
+      }
+
+      for (const clip of sessionClips) {
+        const notes = clip.notes;
+        hasAny = true;
+        trackLines.push(`║  [${drum ? "Drums" : "MIDI"}] "${track.name}" (session "${clip.name}")`);
+        const shown = notes.slice(0, 16);
+        trackLines.push(
+          `║    Notes: ${shown.map((n) => `${pitchToName(n.pitch)}@${n.startTime.toFixed(2)}`).join(" ")}`,
+        );
+      }
     }
+
+    if (trackLines.length > 0) {
+      const block = trackLines.join("\n");
+      lines.push(block);
+      charCount += block.length + 1;
+    }
+  }
+
+  if (omittedTracks > 0) {
+    lines.push(`║  … +${omittedTracks} sibling track(s) omitted to fit context budget`);
   }
 
   if (!hasAny) {

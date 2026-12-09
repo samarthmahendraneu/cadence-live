@@ -112,9 +112,14 @@ export async function handleRestRequest(opts: {
       if (denied) return denied;
       if (!track.createMidiClip) return { status: 400, body: { error: "Track is not a MIDI track" } };
 
+      const rawStart = body.startTime !== undefined ? Number(body.startTime) : 0;
+      const rawDur = body.duration !== undefined ? Number(body.duration) : 16;
+      if (!Number.isFinite(rawStart) || !Number.isFinite(rawDur)) {
+        return { status: 400, body: { error: "startTime and duration must be finite numbers" } };
+      }
       await captureSessionSnapshot(host, snapshots, "rest:create_clip", `Before REST clip on "${track.name}"`);
-      const startTime = Math.max(0, Number(body.startTime ?? 0));
-      const duration = Math.max(0.25, Number(body.duration ?? 16));
+      const startTime = Math.max(0, rawStart);
+      const duration = Math.max(0.25, rawDur);
       const rawNotes = (Array.isArray(body.notes) ? body.notes : []) as MidiNote[];
       const drum = isDrumTrack(track);
       const notes =
@@ -179,10 +184,20 @@ export async function handleRestRequest(opts: {
     const all = [...song.tracks, ...song.returnTracks, song.mainTrack];
     const track = all.find((t) => t.handleId === trackId);
     if (!track) return { status: 404, body: { error: `Track "${trackId}" not found` } };
-    if (body.volume !== undefined) await track.mixer.volume.setValue(Number(body.volume));
-    if (body.panning !== undefined) await track.mixer.panning.setValue(Number(body.panning));
+    if (body.volume !== undefined) {
+      const v = Number(body.volume);
+      if (!Number.isFinite(v)) return { status: 400, body: { error: "volume must be finite" } };
+      await track.mixer.volume.setValue(v);
+    }
+    if (body.panning !== undefined) {
+      const p = Number(body.panning);
+      if (!Number.isFinite(p)) return { status: 400, body: { error: "panning must be finite" } };
+      await track.mixer.panning.setValue(p);
+    }
     if (body.sendA !== undefined && track.mixer.sends[0]) {
-      await track.mixer.sends[0].setValue(Number(body.sendA));
+      const s = Number(body.sendA);
+      if (!Number.isFinite(s)) return { status: 400, body: { error: "sendA must be finite" } };
+      await track.mixer.sends[0].setValue(s);
     }
     return {
       status: 200,
@@ -204,7 +219,9 @@ export async function handleRestRequest(opts: {
   if (method === "POST" && pathname === "/api/v1/cue-points") {
     const denied = requireAdmin();
     if (denied) return denied;
-    const cp = await song.createCuePoint(Math.max(0, Number(body.time ?? 0)));
+    const rawTime = body.time !== undefined ? Number(body.time) : 0;
+    if (!Number.isFinite(rawTime)) return { status: 400, body: { error: "time must be finite" } };
+    const cp = await song.createCuePoint(Math.max(0, rawTime));
     cp.name = String(body.name ?? "Marker");
     return { status: 201, body: { handleId: cp.handleId, name: cp.name, time: cp.time } };
   }

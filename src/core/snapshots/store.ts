@@ -21,17 +21,26 @@ export interface DeviceParamSnapshot {
 }
 
 export interface DeviceSnapshot {
+  handleId?: string;
   name: string;
   params: DeviceParamSnapshot[];
 }
 
+export interface MixerSnapshot {
+  volume: number;
+  panning: number;
+  sends: number[];
+}
+
 export interface TrackStateSnapshot {
   handleId: string;
+  group?: "regular" | "return" | "main";
   name: string;
-  kind: "midi" | "audio";
+  kind: "midi" | "audio" | "other";
   mute: boolean;
   solo: boolean;
   arm: boolean;
+  mixer?: MixerSnapshot;
   arrangementClips: ClipStateSnapshot[];
   devices: DeviceSnapshot[];
 }
@@ -160,15 +169,25 @@ export class SnapshotStore {
 
   private pruneOld(): void {
     if (!fs.existsSync(this.snapshotsDir)) return;
-    const files = fs
+    const entries = fs
       .readdirSync(this.snapshotsDir)
       .filter((f) => f.startsWith("snap_") && f.endsWith(".json"))
-      .sort()
-      .reverse();
+      .map((f) => {
+        const full = assertPathInside(this.snapshotsDir, f);
+        let createdAt = "";
+        try {
+          const parsed = JSON.parse(fs.readFileSync(full, "utf8")) as { createdAt?: string };
+          createdAt = typeof parsed.createdAt === "string" ? parsed.createdAt : "";
+        } catch {
+          // treat unreadable/corrupt as oldest
+        }
+        return { file: f, full, createdAt };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.file.localeCompare(a.file));
 
-    for (const stale of files.slice(this.maxSnapshots)) {
+    for (const stale of entries.slice(this.maxSnapshots)) {
       try {
-        fs.unlinkSync(assertPathInside(this.snapshotsDir, stale));
+        fs.unlinkSync(stale.full);
       } catch {
         // ignore
       }

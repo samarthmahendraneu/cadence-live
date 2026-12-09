@@ -38,8 +38,9 @@
       font-size: 11px;
       white-space: pre-wrap;
       word-break: break-word;
+      overflow-wrap: anywhere;
     }
-    .footer { display: flex; justify-content: space-between; align-items: center; }
+    .footer { display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
     .toast { font-size: 10px; color: #52c47d; }
     .buttons { display: flex; gap: 6px; }
     button {
@@ -87,20 +88,39 @@
     document.getElementById("subtitle").textContent = data.subtitle || "";
     document.getElementById("body").textContent = data.body || "";
 
-    document.getElementById("copyBtn").addEventListener("click", async () => {
+    const copyBtn = document.getElementById("copyBtn");
+    copyBtn.addEventListener("click", async () => {
       const toast = document.getElementById("toast");
+      const text = data.body || "";
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          toast.textContent = "Copied to clipboard";
+          setTimeout(() => { toast.textContent = ""; }, 2400);
+          return;
+        } catch {}
+      }
       try {
-        await navigator.clipboard.writeText(data.body || "");
-        toast.textContent = "Copied to clipboard";
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        toast.textContent = ok ? "Copied to clipboard" : "Select text and press Cmd/Ctrl+C";
       } catch {
-        toast.textContent = "Copy unavailable in this WebView";
+        toast.textContent = "Select text and press Cmd/Ctrl+C";
       }
       setTimeout(() => { toast.textContent = ""; }, 2400);
     });
 
     document.getElementById("closeBtn").addEventListener("click", closeModal);
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" || e.key === "Enter") closeModal();
+      if (e.key === "Escape") closeModal();
+      if (e.key === "Enter" && document.activeElement !== copyBtn) closeModal();
     });
   </script>
 </body>

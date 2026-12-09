@@ -14,18 +14,20 @@ export interface KitPad {
 export function getCoreLibraryDir(env: NodeJS.ProcessEnv = process.env): string | null {
   const candidates: string[] = [];
   const hostPath = env.EXTENSION_HOST_PATH ?? "";
-  const macMatch = hostPath.match(/^(.*\.app)\//);
+  const macMatch = hostPath.match(/^(.*\.app)(?:\/|$)/);
   if (macMatch) {
     candidates.push(path.join(macMatch[1]!, "Contents", "App-Resources", "Core Library"));
   }
-  const winMatch = hostPath.match(/^([A-Za-z]:[\\/].*?Ableton[^\\/]*)[\\/]/);
+  const winMatch = hostPath.match(/^([A-Za-z]:[\\/].*?[\\/]Live[^\\/]*)(?:[\\/]|$)/i);
   if (winMatch) {
     candidates.push(path.join(winMatch[1]!, "Resources", "Core Library"));
   }
 
-  for (const app of ["Ableton Live 12 Suite", "Ableton Live 12 Beta", "Ableton Live 12 Standard"]) {
+  for (const app of ["Ableton Live 12 Suite", "Ableton Live 12 Beta", "Ableton Live 12 Standard", "Ableton Live 12 Intro"]) {
     candidates.push(`/Applications/${app}.app/Contents/App-Resources/Core Library`);
-    candidates.push(`C:\\ProgramData\\Ableton\\${app}\\Resources\\Core Library`);
+  }
+  for (const winEdition of ["Live 12 Suite", "Live 12 Beta", "Live 12 Standard", "Live 12 Intro"]) {
+    candidates.push(`C:\\ProgramData\\Ableton\\${winEdition}\\Resources\\Core Library`);
   }
 
   for (const dir of candidates) {

@@ -129,13 +129,26 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
   if ((groups[0]! & 0xff00) === 0xff00) return true;
   // Documentation 2001:db8::/32
   if (groups[0] === 0x2001 && groups[1] === 0x0db8) return true;
+  // Discard-only 100::/64
+  if (groups[0] === 0x0100 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0) return true;
+  // NAT64 64:ff9b::/96 and local-use NAT64 64:ff9b:1::/48
+  if (groups[0] === 0x0064 && groups[1] === 0xff9b) return true;
+  // 6to4 2002::/16 (embeds IPv4 in groups[1..2])
+  if (groups[0] === 0x2002) return true;
+  // Teredo 2001:0000::/32
+  if (groups[0] === 0x2001 && groups[1] === 0x0000) return true;
 
   return false;
 }
 
 export function isLoopbackHost(host: string): boolean {
-  const normalized = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
-  return normalized === "127.0.0.1" || normalized === "::1" || normalized === "localhost";
+  const normalized = host.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  return (
+    normalized === "127.0.0.1" ||
+    normalized === "::1" ||
+    normalized === "0:0:0:0:0:0:0:1" ||
+    normalized === "localhost"
+  );
 }
 
 // ─── HTML Stripping & Safe Fetch (SSRF-hardened) ─────────────────────────────
@@ -229,7 +242,7 @@ export async function safeFetchText(
       throw new Error("URLs with embedded credentials are not allowed");
     }
 
-    const hostname = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    const hostname = parsed.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
     if (!hostname) throw new Error("URL hostname is empty");
 
     if (opts.allowlist && opts.allowlist.length > 0 && !matchesAllowlist(hostname, opts.allowlist)) {
@@ -314,7 +327,10 @@ function fetchFromPinnedIp(
         path: `${parsed.pathname}${parsed.search}`,
         method: "GET",
         family,
-        servername: isHttps && net.isIP(parsed.hostname) === 0 ? parsed.hostname : undefined,
+        servername:
+          isHttps && net.isIP(parsed.hostname.replace(/^\[|\]$/g, "")) === 0
+            ? parsed.hostname
+            : undefined,
         headers: {
           Host: parsed.host,
           "User-Agent": "Cadence-Ableton/1.0 (+https://github.com)",
@@ -350,12 +366,14 @@ function fetchFromPinnedIp(
         let truncated = false;
 
         res.on("data", (chunk: Buffer) => {
+          if (truncated) return;
           if (total + chunk.length <= opts.maxBytes) {
             chunks.push(chunk);
             total += chunk.length;
           } else {
             const remaining = opts.maxBytes - total;
             if (remaining > 0) chunks.push(chunk.subarray(0, remaining));
+            total = opts.maxBytes;
             truncated = true;
             res.destroy();
           }
@@ -488,8 +506,34 @@ export function validateLocalHostHeader(
   boundHost: string,
 ): boolean {
   if (!hostHeader) return false;
-  const hostOnly = hostHeader.trim().toLowerCase().replace(/^(\[[^\]]+\]|[^:]+)(:\d+)?$/, "$1");
-  const cleanHost = hostOnly.replace(/^\[|\]$/g, "");
+  const trimmed = hostHeader.trim().toLowerCase();
+  let cleanHost = "";
+  let portPart: string | undefined;
+
+  if (trimmed.startsWith("[")) {
+    const closeIdx = trimmed.indexOf("]");
+    if (closeIdx < 2) return false;
+    cleanHost = trimmed.slice(1, closeIdx);
+    const rest = trimmed.slice(closeIdx + 1);
+    if (rest) {
+      if (!/^:\d+$/.test(rest)) return false;
+      portPart = rest.slice(1);
+    }
+  } else {
+    const parts = trimmed.split(":");
+    if (parts.length > 2) return false; // Reject unbracketed IPv6 like "::1"
+    cleanHost = parts[0] ?? "";
+    if (parts[1] !== undefined) {
+      if (!/^\d+$/.test(parts[1])) return false;
+      portPart = parts[1];
+    }
+  }
+
+  if (portPart !== undefined) {
+    const portNum = Number(portPart);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return false;
+  }
+
   const cleanBound = boundHost.trim().toLowerCase().replace(/^\[|\]$/g, "");
   if (isLoopbackHost(cleanBound)) {
     return isLoopbackHost(cleanHost);
@@ -531,16 +575,25 @@ export class SlidingWindowRateLimiter {
     const prev = this.hits.get(key) ?? [];
     const recent = prev.filter((ts) => ts > cutoff);
     if (recent.length >= this.limit) {
+      this.hits.delete(key);
       this.hits.set(key, recent);
       return false;
     }
     recent.push(now);
+    // Refresh insertion order for O(1) LRU eviction
+    this.hits.delete(key);
     this.hits.set(key, recent);
 
     if (this.hits.size > this.maxKeys) {
+      // First purge expired entries; if still over cap, evict oldest keys
       for (const [k, list] of this.hits) {
         if (list.every((ts) => ts <= cutoff)) this.hits.delete(k);
         if (this.hits.size <= this.maxKeys) break;
+      }
+      while (this.hits.size > this.maxKeys) {
+        const oldestKey = this.hits.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.hits.delete(oldestKey);
       }
     }
     return true;

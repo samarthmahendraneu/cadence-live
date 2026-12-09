@@ -56,12 +56,20 @@ export async function runAgent(opts: {
     }
 
     const tool_choice = iter === 0 && (opts.requireFirstTool ?? true) ? "required" : "auto";
-    const response = await opts.provider.complete({
-      messages,
-      tools: defs,
-      tool_choice,
-      signal: opts.signal,
-    });
+    let response;
+    try {
+      response = await opts.provider.complete({
+        messages,
+        tools: defs,
+        tool_choice,
+        signal: opts.signal,
+      });
+    } catch (err) {
+      if (opts.signal?.aborted || (err instanceof Error && err.message === "Request aborted")) {
+        return { summary: null, steps: iter, usage, aborted: true };
+      }
+      throw err;
+    }
     addUsage(usage, response.usage);
 
     const calls = response.message.tool_calls ?? [];
@@ -155,12 +163,20 @@ export async function runTerminalGeneration(opts: {
     const tools = useHelpers ? allDefs : opts.terminalTools;
     const tool_choice = useHelpers ? "auto" : "required";
 
-    const response = await opts.provider.complete({
-      messages,
-      tools,
-      tool_choice,
-      signal: opts.signal,
-    });
+    let response;
+    try {
+      response = await opts.provider.complete({
+        messages,
+        tools,
+        tool_choice,
+        signal: opts.signal,
+      });
+    } catch (err) {
+      if (opts.signal?.aborted || (err instanceof Error && err.message === "Request aborted")) {
+        return { calls: [], usage, aborted: true };
+      }
+      throw err;
+    }
     addUsage(usage, response.usage);
 
     const calls = response.message.tool_calls ?? [];

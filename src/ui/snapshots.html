@@ -45,6 +45,7 @@
       align-items: center;
       gap: 8px;
     }
+    .item-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
     .item-meta { font-size: 9.5px; color: var(--text-dim); margin-top: 2px; }
     button {
       font: inherit;
@@ -56,9 +57,10 @@
       background: var(--btn-bg);
       color: var(--text);
       cursor: pointer;
+      flex-shrink: 0;
     }
     .btn-primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
-    .footer { display: flex; justify-content: flex-end; }
+    .footer { display: flex; justify-content: flex-end; flex-shrink: 0; }
   </style>
 </head>
 <body>
@@ -95,6 +97,7 @@
         const row = document.createElement("div");
         row.className = "item";
         const left = document.createElement("div");
+        left.className = "item-info";
         const title = document.createElement("div");
         title.textContent = s.command + " — " + s.summary;
         const meta = document.createElement("div");

@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -36,6 +37,15 @@ export interface CadenceConfig {
   logLevel: LogLevel;
 }
 
+export const VALID_PROVIDERS: ReadonlySet<ProviderId> = new Set([
+  "openai",
+  "anthropic",
+  "gemini",
+  "openrouter",
+  "ollama",
+  "custom",
+]);
+
 export const DEFAULT_MODELS: Record<ProviderId, string> = {
   openai: "gpt-4.1",
   anthropic: "claude-sonnet-4-20250514",
@@ -64,25 +74,22 @@ function clampInt(raw: unknown, min: number, max: number, fallback: number): num
   return Math.max(min, Math.min(max, Math.round(n)));
 }
 
-function parseBool(raw: unknown, fallback: boolean): boolean {
+export function parseBoolStrict(raw: unknown): boolean | null {
   if (typeof raw === "boolean") return raw;
   if (typeof raw === "string") {
     const s = raw.trim().toLowerCase();
     if (s === "true" || s === "1" || s === "yes" || s === "on") return true;
     if (s === "false" || s === "0" || s === "no" || s === "off") return false;
   }
-  return fallback;
+  return null;
 }
 
-function isProviderId(v: unknown): v is ProviderId {
-  return (
-    v === "openai" ||
-    v === "anthropic" ||
-    v === "gemini" ||
-    v === "openrouter" ||
-    v === "ollama" ||
-    v === "custom"
-  );
+function parseBool(raw: unknown, fallback: boolean): boolean {
+  return parseBoolStrict(raw) ?? fallback;
+}
+
+export function isProviderId(v: unknown): v is ProviderId {
+  return typeof v === "string" && VALID_PROVIDERS.has(v as ProviderId);
 }
 
 function isLogLevel(v: unknown): v is LogLevel {
@@ -109,7 +116,9 @@ export function createDefaultConfig(): CadenceConfig {
   };
 }
 
-export function validateBridgeBindPolicy(cfg: Pick<CadenceConfig, "bridgeHost" | "bridgeAllowRemote" | "bridgeAdminToken">): void {
+export function validateBridgeBindPolicy(
+  cfg: Pick<CadenceConfig, "bridgeHost" | "bridgeAllowRemote" | "bridgeAdminToken">,
+): void {
   if (!isLoopbackHost(cfg.bridgeHost)) {
     if (!cfg.bridgeAllowRemote) {
       throw new Error(
@@ -133,11 +142,14 @@ export class ConfigManager {
   readonly configPath: string;
 
   constructor(storageDir?: string) {
-    this.storageDir = storageDir || process.env.CADENCE_STORAGE_DIR || defaultStorageDir();
+    this.storageDir = storageDir !== undefined && storageDir !== ""
+      ? storageDir
+      : process.env.CADENCE_STORAGE_DIR || defaultStorageDir();
     this.configPath = path.join(this.storageDir, "config.json");
   }
 
-  load(env: NodeJS.ProcessEnv = process.env): ConfigStoreResult {
+  /** Load persisted config.json + defaults WITHOUT merging ephemeral env secrets. */
+  loadPersisted(): ConfigStoreResult {
     const defaults = createDefaultConfig();
     let persisted: Partial<CadenceConfig> = {};
     let quarantinedFile: string | undefined;
@@ -153,7 +165,8 @@ export class ConfigManager {
         }
       } catch {
         const ts = new Date().toISOString().replace(/[:.]/g, "-");
-        quarantinedFile = path.join(this.storageDir, `config.corrupt.${ts}.json`);
+        const rand = crypto.randomBytes(3).toString("hex");
+        quarantinedFile = path.join(this.storageDir, `config.corrupt.${ts}.${rand}.json`);
         try {
           fs.renameSync(this.configPath, quarantinedFile);
         } catch {
@@ -162,76 +175,91 @@ export class ConfigManager {
       }
     }
 
-    const providerEnv = env.CADENCE_PROVIDER?.trim().toLowerCase();
-    const provider: ProviderId = isProviderId(providerEnv)
-      ? providerEnv
-      : isProviderId(persisted.provider)
-        ? persisted.provider
-        : defaults.provider;
-
-    const model =
-      env.CADENCE_MODEL?.trim() ||
-      (typeof persisted.model === "string" && persisted.model.trim()) ||
-      DEFAULT_MODELS[provider];
-
-    const baseUrl =
-      env.CADENCE_BASE_URL?.trim() ||
-      (provider === "ollama" && env.OLLAMA_HOST?.trim() ? `${env.OLLAMA_HOST.replace(/\/+$/, "")}/v1` : "") ||
-      (typeof persisted.baseUrl === "string" && persisted.baseUrl.trim()) ||
-      DEFAULT_BASE_URLS[provider];
-
-    const apiKey = resolveEnvApiKey(provider, env) || (typeof persisted.apiKey === "string" ? persisted.apiKey.trim() : "");
-
-    const webAllowlist = env.CADENCE_WEB_ALLOWLIST
-      ? env.CADENCE_WEB_ALLOWLIST.split(",").map((s) => s.trim()).filter(Boolean)
-      : Array.isArray(persisted.webAllowlist)
-        ? persisted.webAllowlist.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-        : [];
-
+    const provider: ProviderId = isProviderId(persisted.provider) ? persisted.provider : defaults.provider;
     const config: CadenceConfig = {
       provider,
-      model,
-      apiKey,
-      baseUrl,
-      timeoutMs: clampInt(env.CADENCE_TIMEOUT_MS ?? persisted.timeoutMs, 3_000, 300_000, defaults.timeoutMs),
-      maxRetries: clampInt(env.CADENCE_MAX_RETRIES ?? persisted.maxRetries, 0, 5, defaults.maxRetries),
-      allowWebFetch: parseBool(env.CADENCE_ALLOW_WEB_FETCH ?? persisted.allowWebFetch, defaults.allowWebFetch),
-      webAllowlist,
-      bridgeEnabled: parseBool(env.CADENCE_BRIDGE_ENABLED ?? persisted.bridgeEnabled, defaults.bridgeEnabled),
+      model: (typeof persisted.model === "string" && persisted.model.trim()) || DEFAULT_MODELS[provider],
+      apiKey: typeof persisted.apiKey === "string" ? persisted.apiKey.trim() : "",
+      baseUrl: (typeof persisted.baseUrl === "string" && persisted.baseUrl.trim()) || DEFAULT_BASE_URLS[provider],
+      timeoutMs: clampInt(persisted.timeoutMs, 3_000, 300_000, defaults.timeoutMs),
+      maxRetries: clampInt(persisted.maxRetries, 0, 5, defaults.maxRetries),
+      allowWebFetch: parseBool(persisted.allowWebFetch, defaults.allowWebFetch),
+      webAllowlist: Array.isArray(persisted.webAllowlist)
+        ? persisted.webAllowlist.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        : [],
+      bridgeEnabled: parseBool(persisted.bridgeEnabled, defaults.bridgeEnabled),
       bridgeHost:
-        env.CADENCE_BRIDGE_HOST?.trim() ||
-        (typeof persisted.bridgeHost === "string" && persisted.bridgeHost.trim()) ||
-        defaults.bridgeHost,
-      bridgePort: clampInt(env.CADENCE_BRIDGE_PORT ?? persisted.bridgePort, 1, 65535, defaults.bridgePort),
-      bridgeAllowRemote: parseBool(
-        env.CADENCE_BRIDGE_ALLOW_REMOTE ?? persisted.bridgeAllowRemote,
-        defaults.bridgeAllowRemote,
-      ),
+        (typeof persisted.bridgeHost === "string" && persisted.bridgeHost.trim()) || defaults.bridgeHost,
+      bridgePort: clampInt(persisted.bridgePort, 1, 65535, defaults.bridgePort),
+      bridgeAllowRemote: parseBool(persisted.bridgeAllowRemote, defaults.bridgeAllowRemote),
       bridgeAdminToken:
-        env.CADENCE_BRIDGE_TOKEN?.trim() ||
         (typeof persisted.bridgeAdminToken === "string" && persisted.bridgeAdminToken.trim()) ||
         defaults.bridgeAdminToken,
       bridgeReadOnlyToken:
-        env.CADENCE_BRIDGE_READONLY_TOKEN?.trim() ||
         (typeof persisted.bridgeReadOnlyToken === "string" && persisted.bridgeReadOnlyToken.trim()) ||
         defaults.bridgeReadOnlyToken,
-      logLevel: isLogLevel(env.CADENCE_LOG_LEVEL)
-        ? env.CADENCE_LOG_LEVEL
-        : isLogLevel(persisted.logLevel)
-          ? persisted.logLevel
-          : defaults.logLevel,
+      logLevel: isLogLevel(persisted.logLevel) ? persisted.logLevel : defaults.logLevel,
     };
 
-    // Persist initial tokens once if no config file existed yet so tokens stay stable across restarts
+    // Persist clean initial defaults (without env vars) so bridge tokens stay stable across restarts
     if (!fs.existsSync(this.configPath) && !quarantinedFile) {
       try {
         this.save(config);
       } catch {
-        // Ignore if storageDir is read-only during tests
+        // Ignore if storageDir is read-only
       }
     }
 
     return { config, configPath: this.configPath, quarantinedFile };
+  }
+
+  /** Load persisted config and apply ephemeral environment variable overrides in memory. */
+  load(env: NodeJS.ProcessEnv = process.env): ConfigStoreResult {
+    const base = this.loadPersisted();
+    const p = base.config;
+
+    const providerEnv = env.CADENCE_PROVIDER?.trim().toLowerCase();
+    const provider: ProviderId = isProviderId(providerEnv) ? providerEnv : p.provider;
+    const providerOverridden = provider !== p.provider;
+
+    const model =
+      env.CADENCE_MODEL?.trim() ||
+      (providerOverridden ? DEFAULT_MODELS[provider] : p.model);
+
+    const baseUrl =
+      env.CADENCE_BASE_URL?.trim() ||
+      (provider === "ollama" && env.OLLAMA_HOST?.trim()
+        ? `${env.OLLAMA_HOST.replace(/\/+$/, "")}/v1`
+        : "") ||
+      (providerOverridden ? DEFAULT_BASE_URLS[provider] : p.baseUrl);
+
+    const apiKey = resolveEnvApiKey(provider, env) || (providerOverridden ? "" : p.apiKey);
+
+    const webAllowlist = env.CADENCE_WEB_ALLOWLIST
+      ? env.CADENCE_WEB_ALLOWLIST.split(",").map((s) => s.trim()).filter(Boolean)
+      : p.webAllowlist;
+
+    return {
+      configPath: base.configPath,
+      quarantinedFile: base.quarantinedFile,
+      config: {
+        provider,
+        model,
+        apiKey,
+        baseUrl,
+        timeoutMs: clampInt(env.CADENCE_TIMEOUT_MS, 3_000, 300_000, p.timeoutMs),
+        maxRetries: clampInt(env.CADENCE_MAX_RETRIES, 0, 5, p.maxRetries),
+        allowWebFetch: parseBool(env.CADENCE_ALLOW_WEB_FETCH, p.allowWebFetch),
+        webAllowlist,
+        bridgeEnabled: parseBool(env.CADENCE_BRIDGE_ENABLED, p.bridgeEnabled),
+        bridgeHost: env.CADENCE_BRIDGE_HOST?.trim() || p.bridgeHost,
+        bridgePort: clampInt(env.CADENCE_BRIDGE_PORT, 1, 65535, p.bridgePort),
+        bridgeAllowRemote: parseBool(env.CADENCE_BRIDGE_ALLOW_REMOTE, p.bridgeAllowRemote),
+        bridgeAdminToken: env.CADENCE_BRIDGE_TOKEN?.trim() || p.bridgeAdminToken,
+        bridgeReadOnlyToken: env.CADENCE_BRIDGE_READONLY_TOKEN?.trim() || p.bridgeReadOnlyToken,
+        logLevel: isLogLevel(env.CADENCE_LOG_LEVEL) ? env.CADENCE_LOG_LEVEL : p.logLevel,
+      },
+    };
   }
 
   save(config: CadenceConfig): void {
@@ -240,26 +268,73 @@ export class ConfigManager {
   }
 
   update(patch: Partial<CadenceConfig>, env: NodeJS.ProcessEnv = process.env): CadenceConfig {
-    const current = this.load(env).config;
-    const nextProvider = isProviderId(patch.provider) ? patch.provider : current.provider;
+    // Update ONLY persisted config — never leak ephemeral env secrets into config.json!
+    const current = this.loadPersisted().config;
+
+    if (patch.provider !== undefined && !isProviderId(patch.provider)) {
+      throw new Error(
+        `Invalid provider "${String(patch.provider)}". Valid: ${[...VALID_PROVIDERS].join(", ")}`,
+      );
+    }
+    const nextProvider = patch.provider ?? current.provider;
     const providerChanged = nextProvider !== current.provider;
 
-    const next: CadenceConfig = {
-      ...current,
-      ...patch,
+    if (patch.timeoutMs !== undefined) {
+      if (!Number.isFinite(patch.timeoutMs) || patch.timeoutMs < 3_000 || patch.timeoutMs > 300_000) {
+        throw new Error("timeoutMs must be between 3000 and 300000 ms");
+      }
+    }
+    if (patch.maxRetries !== undefined) {
+      if (!Number.isFinite(patch.maxRetries) || patch.maxRetries < 0 || patch.maxRetries > 5) {
+        throw new Error("maxRetries must be between 0 and 5");
+      }
+    }
+    if (patch.bridgePort !== undefined) {
+      if (!Number.isInteger(patch.bridgePort) || patch.bridgePort < 1 || patch.bridgePort > 65535) {
+        throw new Error("bridgePort must be an integer between 1 and 65535");
+      }
+    }
+    if (patch.model !== undefined && patch.model.trim() === "") {
+      throw new Error("model cannot be empty");
+    }
+    if (patch.baseUrl !== undefined && patch.baseUrl.trim() === "") {
+      throw new Error("baseUrl cannot be empty");
+    }
+
+    const nextApiKey =
+      patch.apiKey !== undefined
+        ? patch.apiKey.trim()
+        : providerChanged
+          ? "" // Prevent sending old provider's key to new provider
+          : current.apiKey;
+
+    const nextPersisted: CadenceConfig = {
       provider: nextProvider,
-      model:
-        patch.model?.trim() ||
-        (providerChanged ? DEFAULT_MODELS[nextProvider] : current.model),
-      baseUrl:
-        patch.baseUrl?.trim() ||
-        (providerChanged ? DEFAULT_BASE_URLS[nextProvider] : current.baseUrl),
-      timeoutMs: clampInt(patch.timeoutMs ?? current.timeoutMs, 3_000, 300_000, current.timeoutMs),
-      maxRetries: clampInt(patch.maxRetries ?? current.maxRetries, 0, 5, current.maxRetries),
-      bridgePort: clampInt(patch.bridgePort ?? current.bridgePort, 1, 65535, current.bridgePort),
+      model: patch.model !== undefined ? patch.model.trim() : providerChanged ? DEFAULT_MODELS[nextProvider] : current.model,
+      apiKey: nextApiKey,
+      baseUrl: patch.baseUrl !== undefined ? patch.baseUrl.trim() : providerChanged ? DEFAULT_BASE_URLS[nextProvider] : current.baseUrl,
+      timeoutMs: patch.timeoutMs !== undefined ? Math.round(patch.timeoutMs) : current.timeoutMs,
+      maxRetries: patch.maxRetries !== undefined ? Math.round(patch.maxRetries) : current.maxRetries,
+      allowWebFetch: patch.allowWebFetch !== undefined ? Boolean(patch.allowWebFetch) : current.allowWebFetch,
+      webAllowlist: Array.isArray(patch.webAllowlist) ? patch.webAllowlist : current.webAllowlist,
+      bridgeEnabled: patch.bridgeEnabled !== undefined ? Boolean(patch.bridgeEnabled) : current.bridgeEnabled,
+      bridgeHost: patch.bridgeHost !== undefined ? patch.bridgeHost.trim() : current.bridgeHost,
+      bridgePort: patch.bridgePort !== undefined ? patch.bridgePort : current.bridgePort,
+      bridgeAllowRemote:
+        patch.bridgeAllowRemote !== undefined ? Boolean(patch.bridgeAllowRemote) : current.bridgeAllowRemote,
+      bridgeAdminToken:
+        patch.bridgeAdminToken !== undefined && patch.bridgeAdminToken.trim()
+          ? patch.bridgeAdminToken.trim()
+          : current.bridgeAdminToken,
+      bridgeReadOnlyToken:
+        patch.bridgeReadOnlyToken !== undefined && patch.bridgeReadOnlyToken.trim()
+          ? patch.bridgeReadOnlyToken.trim()
+          : current.bridgeReadOnlyToken,
+      logLevel: isLogLevel(patch.logLevel) ? patch.logLevel : current.logLevel,
     };
-    this.save(next);
-    return next;
+
+    this.save(nextPersisted);
+    return this.load(env).config;
   }
 }
 
@@ -281,12 +356,19 @@ function resolveEnvApiKey(provider: ProviderId, env: NodeJS.ProcessEnv): string 
   }
 }
 
+function maskSecretValue(secret: string): string {
+  if (!secret) return "(not set)";
+  if (secret.length <= 8) return "***";
+  if (secret.length < 12) return `${secret.slice(0, 2)}…${secret.slice(-2)}`;
+  return `${secret.slice(0, 4)}…${secret.slice(-4)}`;
+}
+
 export function sanitizeConfigForDisplay(config: CadenceConfig): Record<string, unknown> {
   return {
     provider: config.provider,
     model: config.model,
     apiKeyConfigured: config.apiKey.length > 0,
-    apiKeyMasked: config.apiKey ? `${config.apiKey.slice(0, 4)}…${config.apiKey.slice(-4)}` : "(not set)",
+    apiKeyMasked: maskSecretValue(config.apiKey),
     baseUrl: config.baseUrl,
     timeoutMs: config.timeoutMs,
     maxRetries: config.maxRetries,
@@ -296,8 +378,14 @@ export function sanitizeConfigForDisplay(config: CadenceConfig): Record<string, 
     bridgeHost: config.bridgeHost,
     bridgePort: config.bridgePort,
     bridgeAllowRemote: config.bridgeAllowRemote,
-    bridgeAdminTokenMasked: redactSecrets(config.bridgeAdminToken),
-    bridgeReadOnlyTokenMasked: redactSecrets(config.bridgeReadOnlyToken),
+    bridgeAdminTokenMasked: redactSecrets(
+      maskSecretValue(config.bridgeAdminToken),
+      [config.bridgeAdminToken, config.bridgeReadOnlyToken],
+    ),
+    bridgeReadOnlyTokenMasked: redactSecrets(
+      maskSecretValue(config.bridgeReadOnlyToken),
+      [config.bridgeAdminToken, config.bridgeReadOnlyToken],
+    ),
     logLevel: config.logLevel,
   };
 }

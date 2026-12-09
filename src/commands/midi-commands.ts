@@ -123,6 +123,7 @@ export async function editClipCommand(runtime: CommandRuntime, arg: unknown): Pr
         });
         if (res.aborted) return;
         await update("Applying drum pattern…", 85);
+        if (signal.aborted) return;
         const padRoles = parentTrack ? readDrumPadRoles(parentTrack) : undefined;
         runtime.host.withinTransaction(() => {
           for (const call of res.calls) {
@@ -168,6 +169,7 @@ export async function editClipCommand(runtime: CommandRuntime, arg: unknown): Pr
         });
         if (res.aborted) return;
         await update("Applying MIDI edits…", 85);
+        if (signal.aborted) return;
         runtime.host.withinTransaction(() => {
           for (const call of res.calls) {
             if (call.name === "set_notes") {
@@ -487,11 +489,13 @@ export async function generateTakesCommand(runtime: CommandRuntime, arg: unknown
       if (res.aborted) return;
 
       await update("Writing Take Lanes to Live…", 80);
+      if (signal.aborted) return;
       const call = res.calls.find((c) => c.name === "create_takes");
       const takes = ((call?.args.takes as Array<{ take_name: string; notes: MidiNote[] }>) ?? []).slice(0, 5);
       const padRoles = drumMode ? readDrumPadRoles(track!) : undefined;
 
       for (const t of takes) {
+        if (signal.aborted) return;
         const lane = await track!.createTakeLane();
         lane.name = t.take_name;
         const clip = await lane.createMidiClip(startBeat, duration);
@@ -636,11 +640,13 @@ export async function buildSongCommand(runtime: CommandRuntime): Promise<void> {
       };
 
       await update("Creating tracks, instruments & clips…", 70);
+      if (signal.aborted) return;
       if (Number.isFinite(plan.tempo) && plan.tempo >= 40 && plan.tempo <= 240) {
         song.tempo = plan.tempo;
       }
 
       for (const spec of plan.tracks) {
+        if (signal.aborted) return;
         const track = await song.createMidiTrack();
         track.name = spec.name;
         if (spec.instrument) {

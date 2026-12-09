@@ -1,7 +1,7 @@
 {
   "name": "Cadence",
   "author": "Samarth Mahendra",
-  "entry": "dist/extension.js",
+  "entry": "dist/extension.cjs",
   "version": "1.0.0",
   "minimumApiVersion": "1.0.0"
 }

@@ -70,7 +70,7 @@ export class CadenceBridgeServer {
     const server = http.createServer((req, res) => {
       void this.dispatch(req, res).catch((err) => {
         if (!res.headersSent) {
-          this.sendJson(res, 500, { error: (err as Error).message });
+          this.sendJson(res, req, 500, { error: (err as Error).message });
         } else {
           res.end();
         }
@@ -126,31 +126,48 @@ export class CadenceBridgeServer {
     return null;
   }
 
+  private corsHeaders(req: http.IncomingMessage): Record<string, string> {
+    const origin = req.headers.origin;
+    if (origin && validateOriginHeader(origin)) {
+      return {
+        "Access-Control-Allow-Origin": origin,
+        Vary: "Origin",
+      };
+    }
+    return {};
+  }
+
   private async dispatch(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     // 1. DNS rebinding & CSRF guards
     if (!validateLocalHostHeader(req.headers.host, this.config.bridgeHost)) {
-      this.sendJson(res, 403, { error: "Forbidden Host header" });
+      this.sendJson(res, req, 403, { error: "Forbidden Host header" });
       return;
     }
     if (!validateOriginHeader(req.headers.origin)) {
-      this.sendJson(res, 403, { error: "Cross-origin browser requests are blocked" });
+      this.sendJson(res, req, 403, { error: "Cross-origin browser requests are blocked" });
       return;
     }
 
     // 2. Rate limiting
     const clientKey = req.socket.remoteAddress ?? "local";
     if (!this.limiter.allow(clientKey)) {
-      this.sendJson(res, 429, { error: "Rate limit exceeded" });
+      this.sendJson(res, req, 429, { error: "Rate limit exceeded" });
       return;
     }
 
-    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
+    } catch {
+      this.sendJson(res, req, 400, { error: "Malformed request URL or Host header" });
+      return;
+    }
     const method = (req.method ?? "GET").toUpperCase();
 
-    // CORS preflight for local tools (no wildcard allow-all for arbitrary origins)
+    // CORS preflight for local tools
     if (method === "OPTIONS") {
       res.writeHead(204, {
-        "Access-Control-Allow-Origin": req.headers.origin ?? "http://127.0.0.1",
+        ...this.corsHeaders(req),
         "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
         "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept",
       });
@@ -158,9 +175,8 @@ export class CadenceBridgeServer {
       return;
     }
 
-    // Health endpoint reports honest connection & runtime status without exposing secrets or track data
     if (method === "GET" && url.pathname === "/api/v1/health") {
-      this.sendJson(res, 200, {
+      this.sendJson(res, req, 200, {
         ok: true,
         name: "cadence-live",
         version: "1.0.0",
@@ -177,7 +193,7 @@ export class CadenceBridgeServer {
     const scope = this.authenticate(req);
     if (!scope) {
       res.setHeader("WWW-Authenticate", 'Bearer realm="cadence-live"');
-      this.sendJson(res, 401, { error: "Unauthorized: valid Bearer token required" });
+      this.sendJson(res, req, 401, { error: "Unauthorized: valid Bearer token required" });
       return;
     }
 
@@ -185,18 +201,26 @@ export class CadenceBridgeServer {
     let parsedBody: unknown = {};
     if (method === "POST") {
       if (!validateJsonContentType(req.headers["content-type"])) {
-        this.sendJson(res, 415, { error: "Unsupported Media Type: expected application/json" });
+        this.sendJson(res, req, 415, { error: "Unsupported Media Type: expected application/json" });
         return;
       }
       const raw = await readBodyLimited(req, MAX_BODY_BYTES);
       if (raw === null) {
-        this.sendJson(res, 413, { error: "Request body exceeds 1MB limit" });
+        this.sendJson(res, req, 413, { error: "Request body exceeds 1MB limit" });
         return;
       }
       try {
         parsedBody = raw ? JSON.parse(raw) : {};
       } catch {
-        this.sendJson(res, 400, { error: "Malformed JSON body" });
+        if (url.pathname === "/mcp") {
+          this.sendJson(res, req, 400, {
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32700, message: "Parse error: malformed JSON body" },
+          });
+        } else {
+          this.sendJson(res, req, 400, { error: "Malformed JSON body" });
+        }
         return;
       }
     }
@@ -210,18 +234,18 @@ export class CadenceBridgeServer {
           scope,
         });
         if (result.status === 202 || result.body === null) {
-          res.writeHead(202);
+          res.writeHead(202, this.corsHeaders(req));
           res.end();
           return;
         }
-        this.sendJson(res, result.status, result.body);
+        this.sendJson(res, req, result.status, result.body);
         return;
       }
       if (method === "DELETE") {
-        this.sendJson(res, 200, { ok: true });
+        this.sendJson(res, req, 200, { ok: true });
         return;
       }
-      this.sendJson(res, 405, { error: "Use POST /mcp for MCP JSON-RPC requests" });
+      this.sendJson(res, req, 405, { error: "Use POST /mcp for MCP JSON-RPC requests" });
       return;
     }
 
@@ -239,6 +263,7 @@ export class CadenceBridgeServer {
       });
       if (result.contentType === "audio/midi" && Buffer.isBuffer(result.body)) {
         res.writeHead(result.status, {
+          ...this.corsHeaders(req),
           "Content-Type": "audio/midi",
           "Content-Length": result.body.length,
           "Cache-Control": "no-store",
@@ -246,16 +271,22 @@ export class CadenceBridgeServer {
         res.end(result.body);
         return;
       }
-      this.sendJson(res, result.status, result.body);
+      this.sendJson(res, req, result.status, result.body);
       return;
     }
 
-    this.sendJson(res, 404, { error: "Not found" });
+    this.sendJson(res, req, 404, { error: "Not found" });
   }
 
-  private sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
+  private sendJson(
+    res: http.ServerResponse,
+    req: http.IncomingMessage,
+    status: number,
+    payload: unknown,
+  ): void {
     const json = JSON.stringify(payload);
     res.writeHead(status, {
+      ...this.corsHeaders(req),
       "Content-Type": "application/json",
       "Content-Length": Buffer.byteLength(json),
       "Cache-Control": "no-store",
@@ -269,21 +300,53 @@ function readBodyLimited(req: http.IncomingMessage, maxBytes: number): Promise<s
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
-    let oversized = false;
-    req.on("data", (chunk: Buffer) => {
-      if (oversized) return;
+    let settled = false;
+
+    const cleanup = () => {
+      req.removeListener("data", onData);
+      req.removeListener("end", onEnd);
+      req.removeListener("close", onClose);
+      req.removeListener("error", onError);
+    };
+
+    const onData = (chunk: Buffer) => {
+      if (settled) return;
       total += chunk.length;
       if (total > maxBytes) {
-        oversized = true;
+        settled = true;
+        chunks.length = 0;
+        req.pause();
+        cleanup();
         resolve(null);
-        req.destroy();
         return;
       }
       chunks.push(chunk);
-    });
-    req.on("end", () => {
-      if (!oversized) resolve(Buffer.concat(chunks).toString("utf8"));
-    });
-    req.on("error", reject);
+    };
+
+    const onEnd = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    };
+
+    const onClose = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    };
+
+    const onError = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("close", onClose);
+    req.on("error", onError);
   });
 }

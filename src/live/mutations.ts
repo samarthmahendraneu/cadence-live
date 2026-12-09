@@ -47,6 +47,17 @@ export async function applyDeviceParamChanges(
   const warnings: string[] = [];
 
   for (const ch of changes) {
+    if (
+      !ch ||
+      typeof ch.device_name !== "string" ||
+      typeof ch.param_name !== "string" ||
+      typeof ch.value !== "number" ||
+      !Number.isFinite(ch.value)
+    ) {
+      warnings.push("Skipped invalid device parameter change entry");
+      continue;
+    }
+
     const device = devices.find((d) => d.name.toLowerCase() === ch.device_name.toLowerCase());
     if (!device) {
       warnings.push(`Device "${ch.device_name}" not found`);
@@ -69,6 +80,53 @@ export async function applyDeviceParamChanges(
   return { applied, warnings };
 }
 
+async function snapshotTrack(
+  t: LiveTrack,
+  group: "regular" | "return" | "main",
+): Promise<TrackStateSnapshot> {
+  const devices = await Promise.all(
+    t.devices.map(async (d) => ({
+      handleId: d.handleId,
+      name: d.name,
+      params: (await readDeviceParamsSnapshot(d)).map((p) => ({
+        name: p.name,
+        value: p.currentValue,
+      })),
+    })),
+  );
+
+  const volume = await t.mixer.volume.getValue();
+  const panning = await t.mixer.panning.getValue();
+  const sends = await Promise.all(t.mixer.sends.map((s) => s.getValue()));
+
+  return {
+    handleId: t.handleId,
+    group,
+    name: t.name,
+    kind: t.kind,
+    mute: t.mute,
+    solo: t.solo,
+    arm: t.arm,
+    mixer: { volume, panning, sends },
+    arrangementClips: t.arrangementClips
+      .filter((c) => c.kind === "midi")
+      .map((c) => {
+        const mc = c as LiveMidiClip;
+        return {
+          handleId: mc.handleId,
+          name: mc.name,
+          startTime: mc.startTime,
+          duration: mc.duration,
+          color: mc.color,
+          looping: mc.looping,
+          muted: mc.muted,
+          notes: mc.notes.map((n) => ({ ...n })),
+        };
+      }),
+    devices,
+  };
+}
+
 export async function captureSessionSnapshot(
   host: LiveHost,
   store: SnapshotStore,
@@ -79,42 +137,12 @@ export async function captureSessionSnapshot(
   const tracks: TrackStateSnapshot[] = [];
 
   for (const t of song.tracks) {
-    if (t.kind !== "midi" && t.kind !== "audio") continue;
-    const devices = await Promise.all(
-      t.devices.map(async (d) => ({
-        name: d.name,
-        params: (await readDeviceParamsSnapshot(d)).map((p) => ({
-          name: p.name,
-          value: p.currentValue,
-        })),
-      })),
-    );
-
-    tracks.push({
-      handleId: t.handleId,
-      name: t.name,
-      kind: t.kind,
-      mute: t.mute,
-      solo: t.solo,
-      arm: t.arm,
-      arrangementClips: t.arrangementClips
-        .filter((c) => c.kind === "midi")
-        .map((c) => {
-          const mc = c as LiveMidiClip;
-          return {
-            handleId: mc.handleId,
-            name: mc.name,
-            startTime: mc.startTime,
-            duration: mc.duration,
-            color: mc.color,
-            looping: mc.looping,
-            muted: mc.muted,
-            notes: mc.notes.map((n) => ({ ...n })),
-          };
-        }),
-      devices,
-    });
+    tracks.push(await snapshotTrack(t, "regular"));
   }
+  for (const rt of song.returnTracks) {
+    tracks.push(await snapshotTrack(rt, "return"));
+  }
+  tracks.push(await snapshotTrack(song.mainTrack, "main"));
 
   return store.save({
     command,
@@ -129,39 +157,126 @@ export async function captureSessionSnapshot(
 export async function restoreSessionSnapshot(
   host: LiveHost,
   snap: SessionSnapshot,
-): Promise<{ restoredTracks: number; restoredClips: number }> {
+): Promise<{
+  restoredTracks: number;
+  restoredClips: number;
+  restoredParams: number;
+  skippedTracks: string[];
+}> {
   const song = host.song;
   song.tempo = snap.tempo;
 
   let restoredTracks = 0;
   let restoredClips = 0;
+  let restoredParams = 0;
+  const skippedTracks: string[] = [];
+  const matchedTrackIds = new Set<string>();
 
   for (const tSnap of snap.tracks) {
-    const track: LiveTrack | undefined =
-      song.tracks.find((t) => t.handleId === tSnap.handleId) ??
-      song.tracks.find((t) => t.name === tSnap.name && t.kind === tSnap.kind);
-    if (!track) continue;
+    const group = tSnap.group ?? "regular";
+    const pool: LiveTrack[] =
+      group === "main"
+        ? [song.mainTrack]
+        : group === "return"
+          ? song.returnTracks
+          : song.tracks;
 
+    // Match by handleId first; only fall back to name if that surviving track wasn't already matched!
+    const track: LiveTrack | undefined =
+      pool.find((t) => t.handleId === tSnap.handleId && !matchedTrackIds.has(t.handleId)) ??
+      pool.find(
+        (t) =>
+          t.name === tSnap.name &&
+          t.kind === tSnap.kind &&
+          !matchedTrackIds.has(t.handleId),
+      );
+
+    if (!track) {
+      skippedTracks.push(tSnap.name);
+      continue;
+    }
+    matchedTrackIds.add(track.handleId);
+
+    if (group !== "main") {
+      track.name = tSnap.name;
+    }
     track.mute = tSnap.mute;
     track.solo = tSnap.solo;
-    track.arm = tSnap.arm;
+    if (track.kind !== "other") {
+      track.arm = tSnap.arm;
+    }
     restoredTracks++;
 
-    if (track.kind === "midi" && track.createMidiClip) {
-      // Clear current MIDI arrangement clips and recreate exact snapshot clips
-      for (const existing of [...track.arrangementClips]) {
-        if (existing.kind === "midi") {
-          await track.deleteClip(existing);
+    // Restore mixer parameters
+    if (tSnap.mixer) {
+      try {
+        await track.mixer.volume.setValue(
+          Math.max(track.mixer.volume.min, Math.min(track.mixer.volume.max, tSnap.mixer.volume)),
+        );
+        await track.mixer.panning.setValue(
+          Math.max(track.mixer.panning.min, Math.min(track.mixer.panning.max, tSnap.mixer.panning)),
+        );
+        for (let i = 0; i < Math.min(track.mixer.sends.length, tSnap.mixer.sends.length); i++) {
+          const send = track.mixer.sends[i]!;
+          await send.setValue(Math.max(send.min, Math.min(send.max, tSnap.mixer.sends[i]!)));
+        }
+      } catch {
+        // Ignore read-only mixer parameters
+      }
+    }
+
+    // Restore device parameter values (match by handleId or index+name)
+    const matchedDevIds = new Set<string>();
+    for (let di = 0; di < tSnap.devices.length; di++) {
+      const dSnap = tSnap.devices[di]!;
+      const dev =
+        track.devices.find((d) => dSnap.handleId && d.handleId === dSnap.handleId && !matchedDevIds.has(d.handleId)) ??
+        (track.devices[di]?.name === dSnap.name && !matchedDevIds.has(track.devices[di]!.handleId)
+          ? track.devices[di]
+          : track.devices.find((d) => d.name === dSnap.name && !matchedDevIds.has(d.handleId)));
+      if (!dev) continue;
+      matchedDevIds.add(dev.handleId);
+
+      for (const pSnap of dSnap.params) {
+        const param = dev.parameters.find((p) => p.name === pSnap.name);
+        if (!param) continue;
+        try {
+          await param.setValue(Math.max(param.min, Math.min(param.max, pSnap.value)));
+          restoredParams++;
+        } catch {
+          // ignore read-only param
         }
       }
-      for (const cSnap of tSnap.arrangementClips) {
-        const clip = await track.createMidiClip(cSnap.startTime, cSnap.duration);
-        clip.name = cSnap.name;
-        clip.color = cSnap.color;
-        clip.looping = cSnap.looping;
-        clip.muted = cSnap.muted;
-        clip.notes = cSnap.notes.map((n) => ({ ...n }));
-        restoredClips++;
+    }
+
+    // Restore MIDI arrangement clips non-destructively: capture existing list, create replacements, then delete old ones
+    if (track.kind === "midi" && track.createMidiClip) {
+      const previousClips = [...track.arrangementClips].filter((c) => c.kind === "midi");
+      const createdNew: LiveMidiClip[] = [];
+      try {
+        for (const cSnap of tSnap.arrangementClips) {
+          const clip = await track.createMidiClip(cSnap.startTime, cSnap.duration);
+          clip.name = cSnap.name;
+          clip.color = cSnap.color;
+          clip.looping = cSnap.looping;
+          clip.muted = cSnap.muted;
+          clip.notes = cSnap.notes.map((n) => ({ ...n }));
+          createdNew.push(clip);
+          restoredClips++;
+        }
+        for (const oldClip of previousClips) {
+          await track.deleteClip(oldClip);
+        }
+      } catch (err) {
+        // Roll back newly created clips so existing clips are preserved intact
+        for (const nc of createdNew) {
+          try {
+            await track.deleteClip(nc);
+          } catch {
+            // ignore
+          }
+        }
+        throw err;
       }
     }
   }
@@ -175,5 +290,5 @@ export async function restoreSessionSnapshot(
     cp.name = cpSnap.name;
   }
 
-  return { restoredTracks, restoredClips };
+  return { restoredTracks, restoredClips, restoredParams, skippedTracks };
 }

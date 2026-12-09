@@ -26,22 +26,24 @@
       font-family: "AbletonSansSmall", ui-sans-serif, system-ui, sans-serif;
       font-size: 11px;
     }
-    body { display: flex; flex-direction: column; padding: 14px; gap: 10px; overflow-y: auto; }
+    body { display: flex; flex-direction: column; padding: 12px 14px; gap: 8px; overflow: hidden; }
+    .header-row { display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
+    .scroll-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
     h1 { font-size: 13px; font-weight: 600; }
     .sub { font-size: 10px; color: var(--text-dim); }
     .card {
       background: var(--bg-deep);
       border: 1px solid var(--border);
-      padding: 10px;
+      padding: 9px;
       border-radius: 4px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 6px;
     }
     .card-title { font-size: 11px; font-weight: 600; color: var(--accent); }
-    .grid { display: grid; grid-template-columns: 120px 1fr; gap: 6px 10px; align-items: center; }
+    .grid { display: grid; grid-template-columns: 112px 1fr; gap: 5px 8px; align-items: center; }
     label { color: var(--text-dim); font-size: 10.5px; }
-    input, select, textarea {
+    input, select {
       background: var(--input-bg);
       color: var(--text);
       border: 1px solid var(--border);
@@ -51,7 +53,7 @@
       width: 100%;
     }
     .row { display: flex; align-items: center; gap: 6px; }
-    .check-row { display: flex; align-items: center; gap: 8px; font-size: 10.5px; }
+    .check-row { display: flex; align-items: center; gap: 7px; font-size: 10.5px; }
     .check-row input { width: auto; }
     .status-pill {
       display: inline-block;
@@ -60,6 +62,7 @@
       font-size: 9.5px;
       background: var(--input-bg);
       border: 1px solid var(--border);
+      white-space: nowrap;
     }
     .status-on { color: var(--ok); }
     .status-off { color: var(--warn); }
@@ -68,101 +71,111 @@
       border: 1px solid var(--border);
       padding: 6px;
       font-size: 9.5px;
-      overflow-x: auto;
+      max-height: 88px;
+      overflow: auto;
       white-space: pre-wrap;
       word-break: break-all;
     }
-    .footer { display: flex; justify-content: space-between; align-items: center; margin-top: auto; padding-top: 6px; }
+    .footer { display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; padding-top: 4px; border-top: 1px solid var(--border); }
     .buttons { display: flex; gap: 6px; }
     button {
       font: inherit;
       font-size: 10.5px;
-      height: 24px;
-      padding: 0 12px;
+      height: 23px;
+      padding: 0 11px;
       border-radius: 999px;
       border: 1px solid var(--border);
       background: var(--btn-bg);
       color: var(--text);
       cursor: pointer;
+      white-space: nowrap;
     }
     .btn-primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
     .toast { font-size: 10px; color: var(--ok); min-height: 14px; }
   </style>
 </head>
 <body>
-  <div class="row" style="justify-content:space-between">
+  <div class="header-row">
     <div>
-      <h1>Cadence Settings & Bridge</h1>
-      <p class="sub">Persisted locally with 0600 permissions · Env vars override saved values</p>
+      <h1>Cadence Settings &amp; Bridge</h1>
+      <p class="sub">Persisted locally (0600) · Env vars override saved values</p>
     </div>
     <span class="status-pill" id="bridgeStatusPill">Bridge: Stopped</span>
   </div>
 
-  <div class="card">
-    <div class="card-title">AI Model Provider</div>
-    <div class="grid">
-      <label for="provider">Provider</label>
-      <select id="provider">
-        <option value="openai">OpenAI (api.openai.com)</option>
-        <option value="anthropic">Anthropic Claude</option>
-        <option value="gemini">Google Gemini</option>
-        <option value="openrouter">OpenRouter</option>
-        <option value="ollama">Ollama (Local LLM)</option>
-        <option value="custom">Custom OpenAI-Compatible</option>
-      </select>
+  <div class="scroll-body">
+    <div class="card">
+      <div class="card-title">AI Model Provider</div>
+      <div class="grid">
+        <label for="provider">Provider</label>
+        <select id="provider">
+          <option value="openai">OpenAI (api.openai.com)</option>
+          <option value="anthropic">Anthropic Claude</option>
+          <option value="gemini">Google Gemini</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="ollama">Ollama (Local LLM — no key required)</option>
+          <option value="custom">Custom OpenAI-Compatible</option>
+        </select>
 
-      <label for="model">Model</label>
-      <input id="model" type="text" placeholder="e.g. gpt-4.1">
+        <label for="model">Model</label>
+        <input id="model" type="text" placeholder="e.g. gpt-4.1">
 
-      <label for="apiKey">API Key</label>
-      <input id="apiKey" type="password" placeholder="Leave blank to keep existing key (or use env var)">
+        <label for="apiKey">API Key</label>
+        <input id="apiKey" type="password" placeholder="Paste API key">
 
-      <label for="baseUrl">Base URL</label>
-      <input id="baseUrl" type="text">
+        <label for="baseUrl">Base URL</label>
+        <input id="baseUrl" type="text">
 
-      <label for="timeoutMs">Timeout (ms)</label>
-      <input id="timeoutMs" type="number" min="3000" max="300000">
-    </div>
-    <label class="check-row">
-      <input type="checkbox" id="allowWebFetch">
-      Allow external web reference fetching (SSRF-guarded, public IPs only)
-    </label>
-  </div>
-
-  <div class="card">
-    <div class="card-title">Loopback MCP (2025-03-26) & REST Bridge</div>
-    <label class="check-row">
-      <input type="checkbox" id="bridgeEnabled">
-      Enable local MCP/REST Bridge (127.0.0.1 loopback only)
-    </label>
-    <div class="grid">
-      <label for="bridgePort">Port</label>
-      <input id="bridgePort" type="number" min="1024" max="65535">
-
-      <label>Admin Token</label>
-      <div class="row">
-        <input id="adminToken" type="text" readonly>
-        <button type="button" id="copyAdminBtn">Copy</button>
+        <label for="timeoutMs">Timeout (ms)</label>
+        <input id="timeoutMs" type="number" min="3000" max="300000">
       </div>
-
-      <label>Read-Only Token</label>
-      <div class="row">
-        <input id="roToken" type="text" readonly>
-        <button type="button" id="copyRoBtn">Copy</button>
+      <div class="row" style="justify-content:space-between">
+        <label class="check-row">
+          <input type="checkbox" id="allowWebFetch">
+          Allow external web fetching (SSRF-guarded)
+        </label>
+        <label class="check-row" id="clearKeyWrap" style="display:none">
+          <input type="checkbox" id="clearApiKey">
+          Clear saved key
+        </label>
       </div>
     </div>
-    <div class="row" style="justify-content:space-between">
-      <button type="button" id="rotateBtn">Rotate Tokens on Save</button>
-      <button type="button" id="copyMcpSnippetBtn">Copy Claude/Cursor MCP Config</button>
+
+    <div class="card">
+      <div class="card-title">Loopback MCP (2025-03-26) &amp; REST Bridge</div>
+      <label class="check-row">
+        <input type="checkbox" id="bridgeEnabled">
+        Enable local MCP/REST Bridge (127.0.0.1 loopback only)
+      </label>
+      <div class="grid">
+        <label for="bridgePort">Port</label>
+        <input id="bridgePort" type="number" min="1024" max="65535">
+
+        <label>Admin Token</label>
+        <div class="row">
+          <input id="adminToken" type="text" readonly>
+          <button type="button" id="copyAdminBtn">Copy</button>
+        </div>
+
+        <label>Read-Only Token</label>
+        <div class="row">
+          <input id="roToken" type="text" readonly>
+          <button type="button" id="copyRoBtn">Copy</button>
+        </div>
+      </div>
+      <div class="row" style="justify-content:space-between">
+        <button type="button" id="rotateBtn">Rotate Tokens on Save</button>
+        <button type="button" id="copyMcpSnippetBtn">Copy Claude/Cursor MCP Config</button>
+      </div>
+      <pre id="mcpSnippet"></pre>
     </div>
-    <pre id="mcpSnippet"></pre>
   </div>
 
   <div class="footer">
     <span class="toast" id="toast"></span>
     <div class="buttons">
       <button type="button" id="cancelBtn">Cancel</button>
-      <button type="button" id="testBtn">Save & Test Connection</button>
+      <button type="button" id="testBtn">Save &amp; Test</button>
       <button type="button" class="btn-primary" id="saveBtn">Save</button>
     </div>
   </div>
@@ -193,6 +206,8 @@
     const baseUrlEl = document.getElementById("baseUrl");
     const timeoutEl = document.getElementById("timeoutMs");
     const allowWebEl = document.getElementById("allowWebFetch");
+    const clearKeyWrap = document.getElementById("clearKeyWrap");
+    const clearKeyEl = document.getElementById("clearApiKey");
     const bridgeEl = document.getElementById("bridgeEnabled");
     const portEl = document.getElementById("bridgePort");
     const adminTokenEl = document.getElementById("adminToken");
@@ -205,25 +220,59 @@
 
     function showToast(msg) {
       toastEl.textContent = msg;
-      setTimeout(() => { if (toastEl.textContent === msg) toastEl.textContent = ""; }, 2600);
+      setTimeout(() => { if (toastEl.textContent === msg) toastEl.textContent = ""; }, 2800);
     }
 
     async function copyText(txt, label) {
-      try {
-        await navigator.clipboard.writeText(txt);
-        showToast("Copied " + label);
-      } catch {
-        showToast("Clipboard unavailable — select and copy manually");
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(txt);
+          showToast("Copied " + label);
+          return;
+        } catch {}
       }
+      // Fallback for opaque data:text/html WebView origins
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        showToast(ok ? "Copied " + label : "Select text and press Cmd/Ctrl+C");
+      } catch {
+        showToast("Select text and press Cmd/Ctrl+C");
+      }
+    }
+
+    function updateApiKeyPlaceholder() {
+      const p = providerEl.value;
+      if (p === "ollama") {
+        apiKeyEl.placeholder = "Optional (not required for local Ollama)";
+      } else if (data.apiKeyConfigured && p === (data.provider || "openai")) {
+        apiKeyEl.placeholder = "Saved (" + (data.apiKeyMasked || "configured") + ") — enter new key to replace";
+      } else {
+        apiKeyEl.placeholder = "Paste " + p + " API key";
+      }
+    }
+
+    function formatHost(h) {
+      const clean = String(h || "127.0.0.1").replace(/^\[|\]$/g, "");
+      return clean.includes(":") ? "[" + clean + "]" : clean;
     }
 
     function updateSnippet() {
       const port = Number(portEl.value) || 38421;
+      const host = formatHost(data.bridgeHost || "127.0.0.1");
+      const tokenVal = rotateTokens ? "<new-token-after-save>" : adminTokenEl.value;
       const snippet = {
         mcpServers: {
           cadence: {
-            command: "npx",
-            args: ["-y", "cadence-live", "mcp-stdio", "--url", "http://127.0.0.1:" + port + "/mcp", "--token", adminTokenEl.value]
+            command: "cadence",
+            args: ["mcp-stdio", "--url", "http://" + host + ":" + port + "/mcp", "--token", tokenVal]
           }
         }
       };
@@ -240,8 +289,9 @@
     adminTokenEl.value = data.bridgeAdminToken || "";
     roTokenEl.value = data.bridgeReadOnlyToken || "";
     if (data.apiKeyConfigured) {
-      apiKeyEl.placeholder = "Configured (" + (data.apiKeyMasked || "hidden") + ") — enter new key to replace";
+      clearKeyWrap.style.display = "flex";
     }
+    updateApiKeyPlaceholder();
 
     if (data.bridgeRunning) {
       pillEl.textContent = "Bridge: Running on " + (data.bridgeUrl || "127.0.0.1");
@@ -259,6 +309,7 @@
         modelEl.value = d.model;
         baseUrlEl.value = d.baseUrl;
       }
+      updateApiKeyPlaceholder();
     });
     portEl.addEventListener("input", updateSnippet);
 
@@ -267,16 +318,18 @@
     document.getElementById("copyMcpSnippetBtn").addEventListener("click", () => copyText(snippetEl.textContent, "MCP config"));
     document.getElementById("rotateBtn").addEventListener("click", () => {
       rotateTokens = true;
+      updateSnippet();
       showToast("Tokens will rotate when you click Save");
     });
 
     function collect(testConnection) {
+      const typedKey = apiKeyEl.value.trim();
       return {
         action: testConnection ? "test" : "save",
         patch: {
           provider: providerEl.value,
           model: modelEl.value.trim(),
-          ...(apiKeyEl.value.trim() ? { apiKey: apiKeyEl.value.trim() } : {}),
+          ...(clearKeyEl.checked ? { apiKey: "" } : typedKey ? { apiKey: typedKey } : {}),
           baseUrl: baseUrlEl.value.trim(),
           timeoutMs: Number(timeoutEl.value) || 45000,
           allowWebFetch: allowWebEl.checked,

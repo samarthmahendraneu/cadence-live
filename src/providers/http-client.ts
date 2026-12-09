@@ -107,18 +107,19 @@ function singleHttpJsonRequest<T>(opts: HttpJsonOptions): Promise<HttpJsonRespon
         res.on("end", () => {
           if (settled) return;
           settled = true;
+          clearTimeout(deadlineTimer);
           opts.signal?.removeEventListener("abort", onAbort);
           const raw = Buffer.concat(chunks).toString("utf8");
           let parsedJson: unknown;
           try {
             parsedJson = raw ? JSON.parse(raw) : {};
           } catch {
+            const safeRaw = redactSecrets(raw.slice(0, 300), secrets);
             if (status >= 400) {
-              const safeRaw = redactSecrets(raw.slice(0, 400), secrets);
               reject(new ProviderHttpError(`HTTP ${status}: ${safeRaw}`, status, isRetryableStatus(status)));
               return;
             }
-            reject(new ProviderHttpError(`Invalid JSON response from provider (${raw.slice(0, 200)})`, status, false));
+            reject(new ProviderHttpError(`Invalid JSON response from provider (${safeRaw})`, status, false));
             return;
           }
 
@@ -132,19 +133,32 @@ function singleHttpJsonRequest<T>(opts: HttpJsonOptions): Promise<HttpJsonRespon
           resolve({ status, data: parsedJson as T, raw });
         });
 
+        res.on("close", () => {
+          if (!settled) {
+            fail(new ProviderHttpError("Provider closed connection prematurely", status || 502, true));
+          }
+        });
+
         res.on("error", (err) => {
           fail(new ProviderHttpError(redactSecrets(err.message, secrets), 0, true));
         });
       },
     );
 
+    const deadlineTimer = setTimeout(() => {
+      req.destroy();
+      fail(new ProviderHttpError(`Provider total deadline exceeded (${opts.timeoutMs}ms)`, 408, true));
+    }, opts.timeoutMs);
+
     const onAbort = () => {
+      clearTimeout(deadlineTimer);
       req.destroy(new Error("Request aborted"));
       fail(new Error("Request aborted"));
     };
 
     if (opts.signal) {
       if (opts.signal.aborted) {
+        clearTimeout(deadlineTimer);
         req.destroy();
         fail(new Error("Request aborted"));
         return;
@@ -153,10 +167,12 @@ function singleHttpJsonRequest<T>(opts: HttpJsonOptions): Promise<HttpJsonRespon
     }
 
     req.on("timeout", () => {
+      clearTimeout(deadlineTimer);
       req.destroy();
       fail(new ProviderHttpError(`Provider request timed out after ${opts.timeoutMs}ms`, 408, true));
     });
     req.on("error", (err) => {
+      clearTimeout(deadlineTimer);
       fail(new ProviderHttpError(redactSecrets(err.message, secrets), 0, true));
     });
 

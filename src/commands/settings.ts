@@ -1,8 +1,10 @@
 import { sanitizeConfigForDisplay, type ProviderId } from "../core/config.js";
-import { generateToken } from "../core/security.js";
+import { generateToken, redactSecrets } from "../core/security.js";
 import { testProviderConnection } from "../providers/index.js";
 import {
   injectUiData,
+  safeDataHtmlUrl,
+  safeParseModalJson,
   showReportDialog,
   UI_TEMPLATES,
   type CommandRuntime,
@@ -14,18 +16,15 @@ export async function settingsCommand(runtime: CommandRuntime): Promise<void> {
 
   const html = injectUiData(UI_TEMPLATES.settings, {
     ...display,
+    bridgeHost: config.bridgeHost,
     bridgeAdminToken: config.bridgeAdminToken,
     bridgeReadOnlyToken: config.bridgeReadOnlyToken,
     bridgeRunning: runtime.bridgeControl?.isRunning() ?? false,
     bridgeUrl: runtime.bridgeControl?.getUrl() ?? null,
   });
 
-  const raw = await runtime.host.ui.showModalDialog(
-    `data:text/html,${encodeURIComponent(html)}`,
-    560,
-    560,
-  );
-  const res = JSON.parse(raw) as {
+  const raw = await runtime.host.ui.showModalDialog(safeDataHtmlUrl(html), 560, 560);
+  const res = safeParseModalJson<{
     action?: "cancel" | "save" | "test";
     patch?: {
       provider?: ProviderId;
@@ -38,14 +37,14 @@ export async function settingsCommand(runtime: CommandRuntime): Promise<void> {
       bridgePort?: number;
       rotateTokens?: boolean;
     };
-  };
+  }>(raw);
 
-  if (!res.action || res.action === "cancel" || !res.patch) return;
+  if (!res || !res.action || res.action === "cancel" || !res.patch) return;
 
   const updated = runtime.configManager.update({
     provider: res.patch.provider,
     model: res.patch.model,
-    ...(res.patch.apiKey ? { apiKey: res.patch.apiKey } : {}),
+    ...(res.patch.apiKey !== undefined ? { apiKey: res.patch.apiKey } : {}),
     baseUrl: res.patch.baseUrl,
     timeoutMs: res.patch.timeoutMs,
     allowWebFetch: res.patch.allowWebFetch,
@@ -64,15 +63,29 @@ export async function settingsCommand(runtime: CommandRuntime): Promise<void> {
   }
 
   if (res.action === "test") {
-    const testResult = await runtime.host.ui.withinProgressDialog(
-      `Cadence — Testing ${updated.provider}/${updated.model}…`,
-      {},
-      async (_update, signal) => testProviderConnection(updated, signal),
-    );
-    await showReportDialog(runtime, {
-      title: "Connection Verified",
-      subtitle: `${updated.provider} · ${testResult.model} · ${testResult.latencyMs}ms`,
-      body: `Reply: ${testResult.message}\n\nSettings saved to:\n${runtime.configManager.configPath}`,
-    });
+    try {
+      const testResult = await runtime.host.ui.withinProgressDialog(
+        `Cadence — Testing ${updated.provider}/${updated.model}…`,
+        {},
+        async (_update, signal) => testProviderConnection(updated, signal),
+      );
+      await showReportDialog(runtime, {
+        title: "Connection Verified",
+        subtitle: `${updated.provider} · ${testResult.model} · ${testResult.latencyMs}ms`,
+        body: `Reply: ${testResult.message}\n\nSettings saved to:\n${runtime.configManager.configPath}`,
+      });
+    } catch (err) {
+      const msg = redactSecrets((err as Error).message, [
+        updated.apiKey,
+        updated.bridgeAdminToken,
+        updated.bridgeReadOnlyToken,
+      ]);
+      await showReportDialog(runtime, {
+        title: "Connection Test Failed (Settings Saved)",
+        subtitle: `${updated.provider} · ${updated.model}`,
+        body: `${msg}\n\nSettings were saved to:\n${runtime.configManager.configPath}`,
+        isError: true,
+      });
+    }
   }
 }

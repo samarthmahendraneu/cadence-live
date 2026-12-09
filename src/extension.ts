@@ -85,9 +85,11 @@ export function activate(activation: ActivationContext): void {
   void host.ui.registerContextMenuAction("MidiTrack", "Cadence: Generate clip", "cadence.generateClip");
   void host.ui.registerContextMenuAction("MidiTrack", "Cadence: Generate 3 Take variations", "cadence.generateTakes");
   void host.ui.registerContextMenuAction("MidiTrack", "Cadence: Design sound (full chain)", "cadence.soundDesignTrack");
+  void host.ui.registerContextMenuAction("MidiTrack", "Cadence: Settings & MCP Bridge", "cadence.settings");
 
   void host.ui.registerContextMenuAction("AudioTrack", "Cadence: Analyze Audio (DSP & Transients)", "cadence.analyzeAudio");
   void host.ui.registerContextMenuAction("AudioTrack", "Cadence: Design FX chain", "cadence.soundDesignTrack");
+  void host.ui.registerContextMenuAction("AudioTrack", "Cadence: Settings & MCP Bridge", "cadence.settings");
   void host.ui.registerContextMenuAction("AudioClip", "Cadence: Analyze Audio (DSP & Transients)", "cadence.analyzeAudio");
 
   void host.ui.registerContextMenuAction("Simpler", "Cadence: Design sound", "cadence.soundDesignDevice");

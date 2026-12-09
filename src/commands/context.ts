@@ -1,6 +1,7 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ConfigManager, type CadenceConfig } from "../core/config.js";
+import { ConfigManager, sanitizeConfigForDisplay, type CadenceConfig } from "../core/config.js";
 import { redactSecrets, safeFetchText, writeFileAtomic } from "../core/security.js";
 import { SkillRegistry } from "../core/skills/registry.js";
 import { SnapshotStore } from "../core/snapshots/store.js";
@@ -50,13 +51,30 @@ export const UI_TEMPLATES = {
 };
 
 export function injectUiData(template: string, data: unknown): string {
-  const json = JSON.stringify(data)
+  const json = JSON.stringify(data ?? null)
     .replace(/</g, "\\u003c")
     .replace(/>/g, "\\u003e")
     .replace(/&/g, "\\u0026")
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029");
-  return template.replace("/*__CADENCE_DATA__*/null", json);
+  // Replacer function avoids String.prototype.replace $-pattern expansion ($', $`, $&, $$)
+  return template.replace("/*__CADENCE_DATA__*/null", () => json);
+}
+
+export function safeDataHtmlUrl(html: string): string {
+  const wellFormed = typeof (html as { toWellFormed?: () => string }).toWellFormed === "function"
+    ? (html as unknown as { toWellFormed(): string }).toWellFormed()
+    : html;
+  return `data:text/html,${encodeURIComponent(wellFormed)}`;
+}
+
+export function safeParseModalJson<T>(raw: string): T | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
 }
 
 export function getActiveConfigAndProvider(runtime: CommandRuntime): {
@@ -64,6 +82,11 @@ export function getActiveConfigAndProvider(runtime: CommandRuntime): {
   provider: LLMProvider;
 } {
   const { config } = runtime.configManager.load();
+  if (!config.apiKey && config.provider !== "ollama" && config.provider !== "custom") {
+    throw new Error(
+      `API key is not configured for provider "${config.provider}". Click Settings to add a key or switch to local Ollama.`,
+    );
+  }
   const provider = createProvider(config);
   return { config, provider };
 }
@@ -86,7 +109,7 @@ export function loadPromptHistory(runtime: CommandRuntime): string[] {
 }
 
 export function recordPromptHistory(runtime: CommandRuntime, prompt: string): void {
-  const trimmed = prompt.trim();
+  const trimmed = prompt.trim().slice(0, 1000);
   if (!trimmed) return;
   const prev = loadPromptHistory(runtime).filter((x) => x !== trimmed);
   const next = [trimmed, ...prev].slice(0, 25);
@@ -101,12 +124,10 @@ export async function showReportDialog(
   runtime: CommandRuntime,
   opts: { title: string; subtitle?: string; body: string; isError?: boolean },
 ): Promise<void> {
-  const html = injectUiData(UI_TEMPLATES.report, opts);
-  await runtime.host.ui.showModalDialog(
-    `data:text/html,${encodeURIComponent(html)}`,
-    540,
-    460,
-  );
+  const cappedBody =
+    opts.body.length > 100_000 ? opts.body.slice(0, 100_000) + "\n\n…(truncated for display)" : opts.body;
+  const html = injectUiData(UI_TEMPLATES.report, { ...opts, body: cappedBody });
+  await runtime.host.ui.showModalDialog(safeDataHtmlUrl(html), 540, 460);
 }
 
 export async function showErrorDialog(
@@ -128,7 +149,7 @@ export async function showErrorDialog(
       subtitle: `Provider: ${config.provider} · Model: ${config.model}`,
       body:
         `${safeMsg}\n\n` +
-        "Tip: Right-click any track or scene → Cadence: Settings to verify your API key, model, or local Ollama endpoint.",
+        "Tip: Right-click any track or scene → Cadence: Settings & MCP Bridge to verify your API key, model, or local Ollama endpoint.",
       isError: true,
     });
   } catch {
@@ -140,18 +161,12 @@ export async function confirmPreviewDialog(
   runtime: CommandRuntime,
   opts: { title: string; subtitle?: string; body: string; confirmLabel?: string },
 ): Promise<boolean> {
-  const html = injectUiData(UI_TEMPLATES.preview, opts);
-  const raw = await runtime.host.ui.showModalDialog(
-    `data:text/html,${encodeURIComponent(html)}`,
-    520,
-    400,
-  );
-  try {
-    const parsed = JSON.parse(raw) as { confirmed?: boolean };
-    return Boolean(parsed.confirmed);
-  } catch {
-    return false;
-  }
+  const cappedBody =
+    opts.body.length > 100_000 ? opts.body.slice(0, 100_000) + "\n\n…(truncated)" : opts.body;
+  const html = injectUiData(UI_TEMPLATES.preview, { ...opts, body: cappedBody });
+  const raw = await runtime.host.ui.showModalDialog(safeDataHtmlUrl(html), 520, 400);
+  const parsed = safeParseModalJson<{ confirmed?: boolean }>(raw);
+  return Boolean(parsed?.confirmed);
 }
 
 export async function askPromptDialog(
@@ -163,24 +178,26 @@ export async function askPromptDialog(
     openSettingsHandler: () => Promise<void>;
   },
 ): Promise<string | null> {
-  for (let loop = 0; loop < 3; loop++) {
+  let draft = "";
+  for (let loop = 0; loop < 20; loop++) {
     const { config } = runtime.configManager.load();
+    const display = sanitizeConfigForDisplay(config);
     const html = injectUiData(UI_TEMPLATES.prompt, {
       title: opts.title,
       subtitle: opts.subtitle,
       provider: config.provider,
       model: config.model,
+      apiKeyConfigured: Boolean(display.apiKeyConfigured),
       hints: opts.hints,
       history: loadPromptHistory(runtime),
+      draft,
     });
 
-    const raw = await runtime.host.ui.showModalDialog(
-      `data:text/html,${encodeURIComponent(html)}`,
-      480,
-      330,
-    );
-    const parsed = JSON.parse(raw) as { prompt?: string | null; openSettings?: boolean };
+    const raw = await runtime.host.ui.showModalDialog(safeDataHtmlUrl(html), 480, 340);
+    const parsed = safeParseModalJson<{ prompt?: string | null; openSettings?: boolean; draft?: string }>(raw);
+    if (!parsed) return null;
     if (parsed.openSettings) {
+      draft = typeof parsed.draft === "string" ? parsed.draft : draft;
       await opts.openSettingsHandler();
       continue;
     }
@@ -191,13 +208,18 @@ export async function askPromptDialog(
   return null;
 }
 
+let commandQueue: Promise<void> = Promise.resolve();
+
 export function withErrorUI<TArgs extends unknown[]>(
   runtime: CommandRuntime,
   label: string,
   fn: (...args: TArgs) => Promise<void>,
 ): (...args: TArgs) => void {
   return (...args: TArgs) => {
-    void fn(...args).catch((err) => showErrorDialog(runtime, label, err));
+    commandQueue = commandQueue
+      .catch(() => {})
+      .then(() => fn(...args))
+      .catch((err) => showErrorDialog(runtime, label, err));
   };
 }
 
@@ -441,6 +463,7 @@ export async function readChainText(devices: LiveDevice[]): Promise<string> {
 export function makeDeviceAgentTools(
   track: LiveTrack,
   update: (label: string) => Promise<void> | void,
+  signal?: AbortSignal,
 ): AgentTool[] {
   return [
     {
@@ -454,6 +477,7 @@ export function makeDeviceAgentTools(
         },
       },
       handler: async () => {
+        if (signal?.aborted) return "Aborted.";
         await update("Reading device parameters…");
         return `Chain on "${track.name}":\n${await readChainText(track.devices)}`;
       },
@@ -464,6 +488,10 @@ export function makeDeviceAgentTools(
         const input = args as { devices: Array<{ device_name: string; index: number }> };
         const out: string[] = [];
         for (const d of input.devices) {
+          if (signal?.aborted) {
+            out.push("Aborted.");
+            break;
+          }
           const idx = d.index < 0 || d.index > track.devices.length ? track.devices.length : Math.round(d.index);
           await update(`Inserting ${d.device_name}…`);
           try {

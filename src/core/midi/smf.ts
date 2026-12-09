@@ -15,10 +15,10 @@ function encodeVarLen(value: number): number[] {
   return bytes;
 }
 
-function readVarLen(buf: Buffer, offset: number): { value: number; nextOffset: number } {
+function readVarLen(buf: Buffer, offset: number, limit = buf.length): { value: number; nextOffset: number } {
   let value = 0;
   let pos = offset;
-  for (let i = 0; i < 4 && pos < buf.length; i++) {
+  for (let i = 0; i < 4 && pos < limit; i++) {
     const b = buf[pos++]!;
     value = (value << 7) | (b & 0x7f);
     if ((b & 0x80) === 0) {
@@ -26,6 +26,17 @@ function readVarLen(buf: Buffer, offset: number): { value: number; nextOffset: n
     }
   }
   throw new Error("Malformed MIDI variable-length quantity");
+}
+
+function truncateUtf8Safe(text: string, maxBytes: number): Buffer {
+  const full = Buffer.from(text, "utf8");
+  if (full.length <= maxBytes) return full;
+  let end = maxBytes;
+  // Back up if ending mid-UTF-8 multibyte sequence (continuation bytes 10xxxxxx)
+  while (end > 0 && (full[end]! & 0xc0) === 0x80) {
+    end--;
+  }
+  return full.subarray(0, end);
 }
 
 export interface MidiFileExportOptions {
@@ -37,8 +48,11 @@ export interface MidiFileExportOptions {
 }
 
 export function encodeMidiFile(opts: MidiFileExportOptions): Buffer {
-  const ppq = opts.ticksPerQuarter ?? 480;
-  const bpm = Math.max(20, Math.min(400, opts.bpm ?? 120));
+  const ppq = opts.ticksPerQuarter && Number.isFinite(opts.ticksPerQuarter) && opts.ticksPerQuarter > 0
+    ? Math.round(opts.ticksPerQuarter)
+    : 480;
+  const rawBpm = opts.bpm !== undefined && Number.isFinite(opts.bpm) ? opts.bpm : 120;
+  const bpm = Math.max(20, Math.min(400, rawBpm));
   const sig = opts.timeSignature ?? DEFAULT_TIME_SIGNATURE;
 
   interface RawEvent {
@@ -66,7 +80,7 @@ export function encodeMidiFile(opts: MidiFileExportOptions): Buffer {
   });
 
   if (opts.trackName) {
-    const nameBytes = Array.from(Buffer.from(opts.trackName.slice(0, 64), "utf8"));
+    const nameBytes = Array.from(truncateUtf8Safe(opts.trackName, 64));
     events.push({
       tick: 0,
       order: 2,
@@ -94,14 +108,13 @@ export function encodeMidiFile(opts: MidiFileExportOptions): Buffer {
     prevTick = ev.tick;
     trackBytes.push(...encodeVarLen(delta), ...ev.bytes);
   }
-  // End of track
   trackBytes.push(0x00, 0xff, 0x2f, 0x00);
 
   const header = Buffer.alloc(14);
   header.write("MThd", 0);
   header.writeUInt32BE(6, 4);
-  header.writeUInt16BE(0, 8); // SMF Type 0
-  header.writeUInt16BE(1, 10); // 1 track
+  header.writeUInt16BE(0, 8);
+  header.writeUInt16BE(1, 10);
   header.writeUInt16BE(ppq, 12);
 
   const trkHeader = Buffer.alloc(8);
@@ -151,10 +164,11 @@ export function decodeMidiFile(buf: Buffer): DecodedMidiFile {
 
     let tick = 0;
     let runningStatus = 0;
-    const active = new Map<string, { startTick: number; velocity: number }>();
+    // FIFO queue per channel+pitch so overlapping identical-pitch notes round-trip accurately
+    const active = new Map<string, Array<{ startTick: number; velocity: number }>>();
 
     while (pos < trkEnd) {
-      const vlq = readVarLen(buf, pos);
+      const vlq = readVarLen(buf, pos, trkEnd);
       tick += vlq.value;
       pos = vlq.nextOffset;
       if (pos >= trkEnd) break;
@@ -168,14 +182,16 @@ export function decodeMidiFile(buf: Buffer): DecodedMidiFile {
       }
 
       if (status === 0xff) {
+        if (pos >= trkEnd) break;
         const metaType = buf[pos++]!;
-        const lenInfo = readVarLen(buf, pos);
+        if (pos >= trkEnd) break;
+        const lenInfo = readVarLen(buf, pos, trkEnd);
         pos = lenInfo.nextOffset;
         const metaEnd = Math.min(trkEnd, pos + lenInfo.value);
-        if (metaType === 0x51 && lenInfo.value === 3) {
+        if (metaType === 0x51 && lenInfo.value === 3 && pos + 3 <= trkEnd) {
           const us = (buf[pos]! << 16) | (buf[pos + 1]! << 8) | buf[pos + 2]!;
           if (us > 0) bpm = Math.round((60_000_000 / us) * 100) / 100;
-        } else if (metaType === 0x58 && lenInfo.value >= 2) {
+        } else if (metaType === 0x58 && lenInfo.value >= 2 && pos + 2 <= trkEnd) {
           timeSignature = { numerator: buf[pos]!, denominator: Math.pow(2, buf[pos + 1]!) };
         } else if (metaType === 0x03 && !trackName) {
           trackName = buf.subarray(pos, metaEnd).toString("utf8");
@@ -185,7 +201,8 @@ export function decodeMidiFile(buf: Buffer): DecodedMidiFile {
       }
 
       if (status === 0xf0 || status === 0xf7) {
-        const lenInfo = readVarLen(buf, pos);
+        if (pos >= trkEnd) break;
+        const lenInfo = readVarLen(buf, pos, trkEnd);
         pos = Math.min(trkEnd, lenInfo.nextOffset + lenInfo.value);
         continue;
       }
@@ -193,20 +210,26 @@ export function decodeMidiFile(buf: Buffer): DecodedMidiFile {
       const eventType = status & 0xf0;
       const ch = status & 0x0f;
       if (eventType === 0xc0 || eventType === 0xd0) {
+        if (pos >= trkEnd) break;
         pos += 1;
         continue;
       }
 
+      if (pos + 2 > trkEnd) break;
       const d1 = buf[pos++]!;
       const d2 = buf[pos++]!;
 
       if (eventType === 0x90 && d2 > 0) {
-        active.set(`${ch}_${d1}`, { startTick: tick, velocity: d2 });
+        const key = `${ch}_${d1}`;
+        const queue = active.get(key) ?? [];
+        queue.push({ startTick: tick, velocity: d2 });
+        active.set(key, queue);
       } else if (eventType === 0x80 || (eventType === 0x90 && d2 === 0)) {
         const key = `${ch}_${d1}`;
-        const on = active.get(key);
+        const queue = active.get(key);
+        const on = queue?.shift();
+        if (queue && queue.length === 0) active.delete(key);
         if (on) {
-          active.delete(key);
           notes.push({
             pitch: d1,
             startTime: Number((on.startTick / ppq).toFixed(4)),

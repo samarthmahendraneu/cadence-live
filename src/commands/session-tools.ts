@@ -1,6 +1,8 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { encodeMidiFile } from "../core/midi/smf.js";
+import { writeFileAtomic } from "../core/security.js";
 import {
   beatsPerBar,
   clipColorForTrack,
@@ -25,6 +27,8 @@ import {
   getActiveConfigAndProvider,
   injectUiData,
   MELODY_RULES,
+  safeDataHtmlUrl,
+  safeParseModalJson,
   SET_DRUM_PATTERN_TOOL,
   SET_NOTES_TOOL,
   showReportDialog,
@@ -100,6 +104,43 @@ export async function fillArrangementSelectionCommand(
   const sig = getSongTimeSignature(song);
   const midiTracks = sel.lanes.filter((t) => t.kind === "midi");
   const audioTracks = sel.lanes.filter((t) => t.kind === "audio");
+
+  // Audio-only selection: analyze DSP + transients directly (works even without an LLM call)
+  if (midiTracks.length === 0 && audioTracks.length > 0) {
+    const reports = await runtime.host.ui.withinProgressDialog(
+      `Cadence — Analyzing ${audioTracks.length} audio selection(s)…`,
+      { progress: 20 },
+      async (update, signal) => {
+        const lines: string[] = [];
+        const { analyzeWavFile } = await import("../core/audio/wav-analyzer.js");
+        for (let i = 0; i < audioTracks.length; i++) {
+          if (signal.aborted) break;
+          const at = audioTracks[i]!;
+          await update(`Rendering & analyzing "${at.name}"…`, 30 + (i / audioTracks.length) * 60);
+          try {
+            const wav = await runtime.host.resources.renderPreFxAudio(at, sel.timeStart, sel.timeEnd);
+            const rep = analyzeWavFile(wav, song.tempo);
+            lines.push(
+              `Track "${at.name}" (${sel.timeStart}–${sel.timeEnd} beats):`,
+              `  ${rep.summary}`,
+              `  Onset beats: ${rep.onsetBeats.slice(0, 24).join(", ") || "(none)"}`,
+              "",
+            );
+          } catch (err) {
+            lines.push(`Track "${at.name}": ${(err as Error).message}`, "");
+          }
+        }
+        await update("Done!", 100);
+        return lines.join("\n");
+      },
+    );
+    await showReportDialog(runtime, {
+      title: "Audio Selection DSP Analysis",
+      subtitle: `Beats ${sel.timeStart}–${sel.timeEnd} (${duration} beats)`,
+      body: reports || "No audio data analyzed.",
+    });
+    return;
+  }
 
   const prompt = await askPromptDialog(runtime, {
     title: `Cadence — Fill Selection (${sel.lanes.length} track(s))`,
@@ -323,16 +364,20 @@ export async function exportClipMidiCommand(
   const sig = getSongTimeSignature(song);
 
   const exportDir = path.join(runtime.configManager.storageDir, "exports");
-  fs.mkdirSync(exportDir, { recursive: true });
-  const slug = (clip.name || "clip").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 48);
-  const outPath = path.join(exportDir, `${slug}_${Date.now()}.mid`);
+  const slug =
+    (clip.name || "clip")
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 48) || "clip";
+  const suffix = `${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
+  const outPath = path.join(exportDir, `${slug}_${suffix}.mid`);
   const bytes = encodeMidiFile({
     notes: clip.notes,
     bpm: song.tempo,
     timeSignature: sig,
     trackName: clip.name,
   });
-  fs.writeFileSync(outPath, bytes);
+  writeFileAtomic(outPath, bytes, 0o600);
 
   await showReportDialog(runtime, {
     title: "Exported Standard MIDI File (.mid)",
@@ -344,13 +389,9 @@ export async function exportClipMidiCommand(
 export async function manageSnapshotsCommand(runtime: CommandRuntime): Promise<void> {
   const list = runtime.snapshots.list();
   const html = injectUiData(UI_TEMPLATES.snapshots, { snapshots: list });
-  const raw = await runtime.host.ui.showModalDialog(
-    `data:text/html,${encodeURIComponent(html)}`,
-    520,
-    420,
-  );
-  const parsed = JSON.parse(raw) as { action?: string; id?: string };
-  if (parsed.action !== "restore" || !parsed.id) return;
+  const raw = await runtime.host.ui.showModalDialog(safeDataHtmlUrl(html), 520, 420);
+  const parsed = safeParseModalJson<{ action?: string; id?: string }>(raw);
+  if (!parsed || parsed.action !== "restore" || !parsed.id) return;
 
   const snap = runtime.snapshots.get(parsed.id);
   if (!snap) throw new Error(`Snapshot "${parsed.id}" could not be loaded or failed integrity verification.`);

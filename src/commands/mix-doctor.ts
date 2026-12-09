@@ -185,6 +185,7 @@ export async function mixDoctorCommand(runtime: CommandRuntime): Promise<void> {
       await update("Analyzing audio tracks (DSP)…", 35);
       const dspReports: string[] = [];
       for (const t of song.tracks) {
+        if (signal.aborted) return null;
         if (t.kind !== "audio") continue;
         try {
           const rep = await collectAudioTrackReport(runtime, t);
@@ -193,6 +194,7 @@ export async function mixDoctorCommand(runtime: CommandRuntime): Promise<void> {
           // Skip unrenderable empty audio track
         }
       }
+      if (signal.aborted) return null;
 
       await update("Computing mix adjustments…", 60);
       const res = await runTerminalGeneration({

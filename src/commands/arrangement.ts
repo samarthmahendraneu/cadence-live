@@ -128,6 +128,7 @@ export async function rearrangeArrangementCommand(runtime: CommandRuntime): Prom
 
   if (!plan || !plan.moves || plan.moves.length === 0) return;
 
+  const seenClipIds = new Set<string>();
   const resolvedMoves: Array<{
     track: LiveTrack;
     clip: LiveMidiClip;
@@ -144,20 +145,28 @@ export async function rearrangeArrangementCommand(runtime: CommandRuntime): Prom
   }> = [];
 
   for (const m of plan.moves) {
+    if (seenClipIds.has(m.clip_id)) continue;
     const found = clipEntries.find((e) => e.clip.handleId === m.clip_id);
     if (!found) continue;
+    seenClipIds.add(m.clip_id);
+    // Re-read fresh clip state from live track before staging move
+    const freshClip = found.track.arrangementClips.find(
+      (c) => c.handleId === found.clip.handleId && c.kind === "midi",
+    ) as LiveMidiClip | undefined;
+    if (!freshClip) continue;
+
     resolvedMoves.push({
       track: found.track,
-      clip: found.clip,
-      newStart: Math.max(0, m.new_start_beat),
-      newName: m.new_name?.trim() || found.clip.name,
+      clip: freshClip,
+      newStart: Math.max(0, Number.isFinite(m.new_start_beat) ? m.new_start_beat : freshClip.startTime),
+      newName: m.new_name?.trim() || freshClip.name,
       snapshot: {
-        name: found.clip.name,
-        duration: found.clip.duration,
-        color: found.clip.color,
-        looping: found.clip.looping,
-        muted: found.clip.muted,
-        notes: found.clip.notes.map((n) => ({ ...n })),
+        name: freshClip.name,
+        duration: freshClip.duration,
+        color: freshClip.color,
+        looping: freshClip.looping,
+        muted: freshClip.muted,
+        notes: freshClip.notes.map((n) => ({ ...n })),
       },
     });
   }

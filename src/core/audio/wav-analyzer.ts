@@ -1,5 +1,7 @@
 import * as fs from "node:fs";
 
+const MAX_WAV_BYTES = 100 * 1024 * 1024; // 100 MB safety ceiling
+
 export interface WavAnalysis {
   sampleRate: number;
   channels: number;
@@ -45,6 +47,9 @@ export function analyzeWavBuffer(buf: Buffer, bpm = 120): WavAnalysis {
     const payloadEnd = Math.min(buf.length, payloadStart + chunkSize);
 
     if (chunkId === "fmt " && chunkSize >= 16) {
+      if (payloadStart + 16 > buf.length) {
+        throw new Error("Truncated WAV fmt chunk");
+      }
       audioFormat = buf.readUInt16LE(payloadStart);
       channels = buf.readUInt16LE(payloadStart + 2);
       sampleRate = buf.readUInt32LE(payloadStart + 4);
@@ -64,6 +69,12 @@ export function analyzeWavBuffer(buf: Buffer, bpm = 120): WavAnalysis {
   if (audioFormat !== 1 && audioFormat !== 3) {
     throw new Error(`Unsupported WAV format code ${audioFormat} (only PCM=1 and IEEE float=3 supported)`);
   }
+  if (
+    (audioFormat === 3 && bitsPerSample !== 32) ||
+    (audioFormat === 1 && ![8, 16, 24, 32].includes(bitsPerSample))
+  ) {
+    throw new Error(`Unsupported bit depth ${bitsPerSample} for WAV format ${audioFormat}`);
+  }
 
   const bytesPerSample = bitsPerSample / 8;
   const frameStride = bytesPerSample * channels;
@@ -73,7 +84,6 @@ export function analyzeWavBuffer(buf: Buffer, bpm = 120): WavAnalysis {
   }
 
   const durationSec = sampleCount / sampleRate;
-  const mono = new Float64Array(sampleCount);
 
   let sumSq = 0;
   let peak = 0;
@@ -89,6 +99,12 @@ export function analyzeWavBuffer(buf: Buffer, bpm = 120): WavAnalysis {
   let midEnergy = 0;
   let highEnergy = 0;
 
+  // Compute 10ms RMS energy blocks inline without allocating a multi-megabyte Float64Array
+  const hopSamples = Math.max(64, Math.floor(sampleRate * 0.01));
+  const energies: number[] = [];
+  let blockSq = 0;
+  let blockCount = 0;
+
   for (let i = 0; i < sampleCount; i++) {
     let frameSum = 0;
     const frameOffset = dataStart + i * frameStride;
@@ -96,7 +112,7 @@ export function analyzeWavBuffer(buf: Buffer, bpm = 120): WavAnalysis {
     for (let ch = 0; ch < channels; ch++) {
       const sampleOffset = frameOffset + ch * bytesPerSample;
       let val = 0;
-      if (audioFormat === 3 && bitsPerSample === 32) {
+      if (audioFormat === 3) {
         val = buf.readFloatLE(sampleOffset);
       } else if (bitsPerSample === 16) {
         val = buf.readInt16LE(sampleOffset) / 32768;
@@ -109,10 +125,8 @@ export function analyzeWavBuffer(buf: Buffer, bpm = 120): WavAnalysis {
         val = raw / 8388608;
       } else if (bitsPerSample === 32) {
         val = buf.readInt32LE(sampleOffset) / 2147483648;
-      } else if (bitsPerSample === 8) {
-        val = (buf[sampleOffset]! - 128) / 128;
       } else {
-        throw new Error(`Unsupported bit depth ${bitsPerSample}`);
+        val = (buf[sampleOffset]! - 128) / 128;
       }
 
       const absVal = Math.abs(val);
@@ -123,9 +137,14 @@ export function analyzeWavBuffer(buf: Buffer, bpm = 120): WavAnalysis {
     }
 
     const m = frameSum / channels;
-    mono[i] = m;
+    blockSq += m * m;
+    blockCount++;
+    if (blockCount === hopSamples) {
+      energies.push(Math.sqrt(blockSq / hopSamples));
+      blockSq = 0;
+      blockCount = 0;
+    }
 
-    // 3-band spectral split on mono sum
     lpState += lpAlpha * (m - lpState);
     hpState = hpAlpha * (hpState + m - hpInputPrev);
     hpInputPrev = m;
@@ -148,18 +167,6 @@ export function analyzeWavBuffer(buf: Buffer, bpm = 120): WavAnalysis {
   const lowPct = Math.round((lowEnergy / bandTotal) * 100);
   const highPct = Math.round((highEnergy / bandTotal) * 100);
   const midPct = Math.max(0, 100 - lowPct - highPct);
-
-  // Beat-aligned onset detection via 10ms RMS energy flux
-  const hopSamples = Math.max(64, Math.floor(sampleRate * 0.01));
-  const energies: number[] = [];
-  for (let i = 0; i + hopSamples <= sampleCount; i += hopSamples) {
-    let e = 0;
-    for (let j = 0; j < hopSamples; j++) {
-      const s = mono[i + j]!;
-      e += s * s;
-    }
-    energies.push(Math.sqrt(e / hopSamples));
-  }
 
   const onsetBeats: number[] = [];
   const avgEnergy = energies.reduce((a, b) => a + b, 0) / Math.max(1, energies.length);
@@ -206,6 +213,10 @@ export function analyzeWavBuffer(buf: Buffer, bpm = 120): WavAnalysis {
 }
 
 export function analyzeWavFile(filePath: string, bpm = 120): WavAnalysis {
+  const stat = fs.statSync(filePath);
+  if (stat.size > MAX_WAV_BYTES) {
+    throw new Error(`WAV file too large (${Math.round(stat.size / (1024 * 1024))}MB > 100MB cap)`);
+  }
   const buf = fs.readFileSync(filePath);
   return analyzeWavBuffer(buf, bpm);
 }
