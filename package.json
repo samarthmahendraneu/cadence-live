@@ -1,6 +1,6 @@
 {
   "name": "cadence-live",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Cadence — AI Production Studio & Loopback MCP/REST Bridge for Ableton Live 12",
   "type": "module",
   "main": "dist/extension.cjs",

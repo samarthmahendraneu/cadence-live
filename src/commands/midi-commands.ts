@@ -129,7 +129,7 @@ export async function editClipCommand(runtime: CommandRuntime, arg: unknown): Pr
           for (const call of res.calls) {
             if (call.name === "set_drum_pattern") {
               const pat = call.args as unknown as DrumPatternResult;
-              clip.notes = expandDrumPattern(pat, clip.duration, sig, padRoles);
+              clip.notes = expandDrumPattern(pat, clip.duration, sig, padRoles, song.tempo);
               clip.color = CLIP_COLORS.drums;
             } else if (call.name === "rename_clip" && typeof call.args.name === "string") {
               clip.name = call.args.name;
@@ -181,7 +181,10 @@ export async function editClipCommand(runtime: CommandRuntime, arg: unknown): Pr
                 scaleIntervals: song.scaleIntervals,
                 timeSignature: sig,
                 clipDuration: clip.duration,
-                maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 10 : 8,
+                role,
+                slideMode: Boolean(call.args.slide_mode),
+                allowBorrowedChords: Boolean(call.args.allow_borrowed_chords),
+                maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 16 : 8,
               });
               clip.notes = notes;
               clip.color = clipColorForTrack(parentTrack?.name ?? "", false);
@@ -271,7 +274,7 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
               const padRoles = readDrumPadRoles(track);
               const clip = await track.createMidiClip!(startTime, duration);
               clip.name = clipName;
-              clip.notes = expandDrumPattern(pat, duration, sig, padRoles);
+              clip.notes = expandDrumPattern(pat, duration, sig, padRoles, song.tempo);
               clip.color = CLIP_COLORS.drums;
               return `Created "${clipName}" (${clip.notes.length} hits, ${duration} beats).`;
             },
@@ -311,7 +314,7 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
           function: {
             name: "create_clip",
             description: "Create a new MIDI clip on the track.",
-            strict: true,
+            strict: false,
             parameters: {
               type: "object",
               additionalProperties: false,
@@ -321,6 +324,8 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
                 duration: { type: "number" },
                 clipName: { type: "string" },
                 phrase_plan: { type: "string" },
+                slide_mode: { type: "boolean" },
+                allow_borrowed_chords: { type: "boolean" },
                 notes: (SET_NOTES_TOOL.function.parameters.properties as Record<string, unknown>).notes,
                 reasoning: { type: "string" },
               },
@@ -343,7 +348,10 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
                 scaleIntervals: song.scaleIntervals,
                 timeSignature: sig,
                 clipDuration: duration,
-                maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 10 : 8,
+                role,
+                slideMode: Boolean(args.slide_mode),
+                allowBorrowedChords: Boolean(args.allow_borrowed_chords),
+                maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 16 : 8,
               });
               const clip = await track.createMidiClip!(startTime, duration);
               clip.name = clipName;
@@ -507,6 +515,7 @@ export async function generateTakesCommand(runtime: CommandRuntime, arg: unknown
             duration,
             sig,
             padRoles,
+            song.tempo,
           );
         } else {
           clip.notes = runMelodyValidators(t.notes, {
@@ -516,7 +525,8 @@ export async function generateTakesCommand(runtime: CommandRuntime, arg: unknown
             scaleIntervals: song.scaleIntervals,
             timeSignature: sig,
             clipDuration: duration,
-            maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 10 : 8,
+            role,
+            maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 16 : 8,
           }).notes;
         }
       }
@@ -667,6 +677,9 @@ export async function buildSongCommand(runtime: CommandRuntime): Promise<void> {
             duration: 0.125,
             velocity: Math.max(1, Math.min(127, Math.round(n.velocity ?? 100))),
             muted: false,
+            ...(n.probability !== undefined ? { probability: Math.max(0, Math.min(1, n.probability)) } : {}),
+            ...(n.velocityDeviation !== undefined ? { velocityDeviation: n.velocityDeviation } : {}),
+            ...(n.releaseVelocity !== undefined ? { releaseVelocity: n.releaseVelocity } : {}),
           }));
         } else {
           clip.notes = runMelodyValidators(spec.notes, {
@@ -676,7 +689,8 @@ export async function buildSongCommand(runtime: CommandRuntime): Promise<void> {
             scaleIntervals: song.scaleIntervals,
             timeSignature: sig,
             clipDuration: dur,
-            maxOnsetsPerBar: spec.role === "chords" ? 16 : spec.role === "bass" ? 10 : 8,
+            role: spec.role,
+            maxOnsetsPerBar: spec.role === "chords" ? 16 : spec.role === "bass" ? 16 : 8,
           }).notes;
         }
       }

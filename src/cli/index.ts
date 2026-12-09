@@ -1,6 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CadenceBridgeServer } from "../bridge/server.js";
+import { sliceWavFileToDirectory } from "../core/audio/slicer.js";
+import { analyzeWavFile, compareWavAnalyses } from "../core/audio/wav-analyzer.js";
+import { FxChainStore } from "../core/chains/store.js";
 import {
   ConfigManager,
   isProviderId,
@@ -8,14 +11,20 @@ import {
   sanitizeConfigForDisplay,
   VALID_PROVIDERS,
 } from "../core/config.js";
-import { decodeMidiFile } from "../core/midi/smf.js";
-import { generateToken, redactSecrets } from "../core/security.js";
+import { initProducerProfile, loadProducerProfile } from "../core/memory/producer-profile.js";
+import { decodeMidiFile, encodeMidiFile, encodeMultiTrackMidiFile } from "../core/midi/smf.js";
+import { generateToken, redactSecrets, writeFileAtomic } from "../core/security.js";
 import { SkillRegistry } from "../core/skills/registry.js";
 import { SnapshotStore } from "../core/snapshots/store.js";
-import { createDemoLiveHost } from "../live/adapter.js";
-import { buildSessionContext } from "../live/context-builder.js";
+import { CADENCE_VERSION } from "../core/version.js";
+import { createDemoLiveHost, type LiveMidiClip } from "../live/adapter.js";
+import { buildSessionContext, getSongTimeSignature, isDrumTrack } from "../live/context-builder.js";
 import { getCoreLibraryDir } from "../live/drum-kits.js";
+import { restoreSessionSnapshot } from "../live/mutations.js";
 import { testProviderConnection } from "../providers/index.js";
+import { installCadenceOscSidecar } from "../sidecar/installer.js";
+import { AbletonOscSidecar } from "../sidecar/osc-client.js";
+import { runCadenceChat } from "./chat.js";
 import { runMcpStdioBridge } from "./mcp-stdio.js";
 
 const VALUE_FLAGS = new Set([
@@ -33,6 +42,15 @@ const VALUE_FLAGS = new Set([
   "--token",
   "--readonly-token",
   "--url",
+  "--osc-enabled",
+  "--osc-send-port",
+  "--osc-receive-port",
+  "--local-compact",
+  "--ref",
+  "--bpm",
+  "--slice-out",
+  "--target",
+  "--once",
 ]);
 
 interface ParsedArgs {
@@ -101,23 +119,45 @@ function findExtensionHostBinary(): string | null {
   return null;
 }
 
+async function remoteFetch<T>(url: string, token: string, opts?: { method?: string; body?: unknown }): Promise<T> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  if (opts?.body !== undefined) headers["Content-Type"] = "application/json";
+  const res = await fetch(url, {
+    method: opts?.method ?? "GET",
+    headers,
+    body: opts?.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    signal: AbortSignal.timeout(15_000),
+  });
+  const txt = await res.text();
+  const data = txt ? (JSON.parse(txt) as T & { error?: string }) : ({} as T & { error?: string });
+  if (!res.ok) {
+    throw new Error(data.error ?? `HTTP ${res.status}`);
+  }
+  return data;
+}
+
 function printHelp(): void {
-  console.log(`Cadence CLI v1.0.0
+  console.log(`Cadence CLI v${CADENCE_VERSION}
 
 Usage:
+  cadence chat [--url http://127.0.0.1:38421] [--token T] [--demo] [--plan] [--once "..."] [--json]
+  cadence remote <inspect|diff|snapshots|restore <id>|ab|transport <play|stop>> [--url U] [--token T] [--json]
   cadence status [--json]
   cadence inspect [--json]
   cadence doctor [--json]
   cadence config show [--json]
-  cadence config set [--provider P] [--model M] [--api-key K] [--base-url U] [--timeout-ms N] [--allow-web true|false] [--bridge-enabled true|false] [--bridge-port P] [--rotate-tokens]
+  cadence config set [--provider P] [--model M] [--api-key K] [--base-url U] [--timeout-ms N] [--allow-web true|false] [--bridge-enabled true|false] [--bridge-port P] [--osc-enabled true|false] [--osc-send-port P] [--osc-receive-port P] [--local-compact true|false] [--rotate-tokens]
   cadence config test [--json]
   cadence bridge start [--host 127.0.0.1] [--port 38421] [--demo] [--token T] [--readonly-token R] [--allow-remote] [--json]
   cadence mcp-stdio [--url http://127.0.0.1:38421/mcp] [--token T]
-  cadence snapshot list [--json]
-  cadence snapshot delete <id> [--json]
+  cadence snapshot <list|delete <id>|restore <id>> [--json]
   cadence midi inspect <file.mid> [--json]
-  cadence skill list [--json]
-  cadence skill install <slug> <file.md> [--json]
+  cadence midi export-pack <outDir> [--url U] [--token T] [--demo] [--json]
+  cadence audio analyze <file.wav> [--ref <ref.wav>] [--bpm N] [--slice-out <dir>] [--json]
+  cadence producer <init|show> [--json]
+  cadence chain list [--json]
+  cadence skill <list|install <slug> <file.md>> [--json]
+  cadence sidecar <install [--target dir]|ping> [--json]
 `);
 }
 
@@ -158,8 +198,24 @@ async function main(): Promise<void> {
       console.log(
         JSON.stringify({
           name: "cadence",
-          version: "1.0.0",
-          commands: ["status", "inspect", "doctor", "config", "bridge", "mcp-stdio", "snapshot", "midi", "skill"],
+          version: CADENCE_VERSION,
+          commands: [
+            "chat",
+            "remote",
+            "status",
+            "inspect",
+            "doctor",
+            "config",
+            "bridge",
+            "mcp-stdio",
+            "snapshot",
+            "midi",
+            "audio",
+            "producer",
+            "chain",
+            "skill",
+            "sidecar",
+          ],
         }),
       );
     } else {
@@ -168,17 +224,83 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (cmd === "chat") {
+    const { config } = cfgMgr.load();
+    const url = strFlag("--url") ?? `http://${formatHostForUrl(config.bridgeHost)}:${config.bridgePort}`;
+    const token = strFlag("--token") ?? config.bridgeAdminToken;
+    await runCadenceChat({
+      cfgMgr,
+      url,
+      token,
+      demo: boolFlag("--demo"),
+      planMode: boolFlag("--plan"),
+      once: strFlag("--once"),
+      asJson,
+    });
+    return;
+  }
+
+  if (cmd === "remote") {
+    const { config } = cfgMgr.load();
+    const baseUrl = (strFlag("--url") ?? `http://${formatHostForUrl(config.bridgeHost)}:${config.bridgePort}`).replace(/\/+$/, "");
+    const token = strFlag("--token") ?? config.bridgeAdminToken;
+    if (sub === "inspect") {
+      const ses = await remoteFetch<{ overview: string }>(`${baseUrl}/api/v1/session`, token);
+      console.log(asJson ? JSON.stringify(ses, null, 2) : ses.overview);
+      return;
+    }
+    if (sub === "diff") {
+      const d = await remoteFetch<{ formatted: string }>(`${baseUrl}/api/v1/diff`, token);
+      console.log(asJson ? JSON.stringify(d, null, 2) : d.formatted);
+      return;
+    }
+    if (sub === "snapshots") {
+      const s = await remoteFetch<Record<string, unknown>>(`${baseUrl}/api/v1/snapshots`, token);
+      console.log(JSON.stringify(s, null, 2));
+      return;
+    }
+    if (sub === "restore") {
+      const id = positionals[2] ?? "";
+      if (!id) throw new Error("Usage: cadence remote restore <snapshotId>");
+      const r = await remoteFetch<Record<string, unknown>>(
+        `${baseUrl}/api/v1/snapshots/${encodeURIComponent(id)}/restore`,
+        token,
+        { method: "POST", body: {} },
+      );
+      console.log(JSON.stringify(r, null, 2));
+      return;
+    }
+    if (sub === "ab") {
+      const r = await remoteFetch<Record<string, unknown>>(`${baseUrl}/api/v1/ab`, token, {
+        method: "POST",
+        body: { action: "toggle" },
+      });
+      console.log(JSON.stringify(r, null, 2));
+      return;
+    }
+    if (sub === "transport") {
+      const action = positionals[2] ?? "play";
+      const r = await remoteFetch<Record<string, unknown>>(`${baseUrl}/api/v1/osc/action`, token, {
+        method: "POST",
+        body: { action },
+      });
+      console.log(JSON.stringify(r, null, 2));
+      return;
+    }
+    throw new Error(`Unknown remote subcommand: "${sub}"`);
+  }
+
   if (cmd === "status") {
     const { config, configPath, quarantinedFile } = cfgMgr.load();
     const snaps = new SnapshotStore(cfgMgr.storageDir).list();
     const out = {
-      version: "1.0.0",
+      version: CADENCE_VERSION,
       configPath,
       quarantinedFile: quarantinedFile ?? null,
       config: sanitizeConfigForDisplay(config),
       snapshotCount: snaps.length,
     };
-    console.log(asJson ? JSON.stringify(out, null, 2) : `Cadence v1.0.0 · ${config.provider}/${config.model} · snapshots=${snaps.length}`);
+    console.log(asJson ? JSON.stringify(out, null, 2) : `Cadence v${CADENCE_VERSION} · ${config.provider}/${config.model} · snapshots=${snaps.length}`);
     return;
   }
 
@@ -189,12 +311,15 @@ async function main(): Promise<void> {
     const nodeMajor = Number(process.versions.node.split(".")[0]);
     const report = {
       ok: nodeMajor >= 22,
+      version: CADENCE_VERSION,
       nodeVersion: process.version,
       configPath,
       quarantinedFile: quarantinedFile ?? null,
       provider: config.provider,
       model: config.model,
       apiKeyConfigured: config.apiKey.length > 0,
+      oscEnabled: config.oscEnabled,
+      localCompact: config.localCompact,
       extensionHostFound: extHost !== null,
       extensionHostPath: extHost,
       coreLibraryFound: coreLib !== null,
@@ -203,10 +328,12 @@ async function main(): Promise<void> {
     if (asJson) {
       console.log(JSON.stringify(report, null, 2));
     } else {
-      console.log("Cadence Doctor:");
+      console.log(`Cadence Doctor (v${CADENCE_VERSION}):`);
       console.log(`  Node.js:        ${report.nodeVersion} (${report.ok ? "OK" : "Need >= 22"})`);
       console.log(`  Config:         ${report.configPath}`);
       console.log(`  Provider/Model: ${report.provider}/${report.model} (key=${report.apiKeyConfigured ? "set" : "not set"})`);
+      console.log(`  OSC Sidecar:    ${report.oscEnabled ? `enabled (${config.oscHost}:${config.oscSendPort})` : "disabled (opt-in)"}`);
+      console.log(`  Local Compact:  ${report.localCompact}`);
       console.log(`  ExtensionHost:  ${report.extensionHostPath ?? "not detected (only needed for npm start dev runner)"}`);
       console.log(`  Core Library:   ${report.coreLibraryPath ?? "not detected"}`);
     }
@@ -276,6 +403,40 @@ async function main(): Promise<void> {
         }
       }
 
+      const oscEnabledRaw = strFlag("--osc-enabled");
+      let oscEnabled: boolean | undefined;
+      if (oscEnabledRaw !== undefined) {
+        const parsedBool = parseBoolStrict(oscEnabledRaw);
+        if (parsedBool === null) throw new Error("--osc-enabled must be true or false");
+        oscEnabled = parsedBool;
+      }
+
+      const oscSendPortRaw = strFlag("--osc-send-port");
+      let oscSendPort: number | undefined;
+      if (oscSendPortRaw !== undefined) {
+        oscSendPort = Number(oscSendPortRaw);
+        if (!Number.isInteger(oscSendPort) || oscSendPort < 1 || oscSendPort > 65535) {
+          throw new Error("--osc-send-port must be an integer between 1 and 65535");
+        }
+      }
+
+      const oscReceivePortRaw = strFlag("--osc-receive-port");
+      let oscReceivePort: number | undefined;
+      if (oscReceivePortRaw !== undefined) {
+        oscReceivePort = Number(oscReceivePortRaw);
+        if (!Number.isInteger(oscReceivePort) || oscReceivePort < 1 || oscReceivePort > 65535) {
+          throw new Error("--osc-receive-port must be an integer between 1 and 65535");
+        }
+      }
+
+      const localCompactRaw = strFlag("--local-compact");
+      let localCompact: boolean | undefined;
+      if (localCompactRaw !== undefined) {
+        const parsedBool = parseBoolStrict(localCompactRaw);
+        if (parsedBool === null) throw new Error("--local-compact must be true or false");
+        localCompact = parsedBool;
+      }
+
       const rotate = boolFlag("--rotate-tokens");
       const updated = cfgMgr.update({
         ...(providerRaw ? { provider: providerRaw } : {}),
@@ -286,6 +447,10 @@ async function main(): Promise<void> {
         ...(allowWebFetch !== undefined ? { allowWebFetch } : {}),
         ...(bridgeEnabled !== undefined ? { bridgeEnabled } : {}),
         ...(bridgePort !== undefined ? { bridgePort } : {}),
+        ...(oscEnabled !== undefined ? { oscEnabled } : {}),
+        ...(oscSendPort !== undefined ? { oscSendPort } : {}),
+        ...(oscReceivePort !== undefined ? { oscReceivePort } : {}),
+        ...(localCompact !== undefined ? { localCompact } : {}),
         ...(rotate
           ? {
               bridgeAdminToken: generateToken("cad_adm"),
@@ -323,15 +488,21 @@ async function main(): Promise<void> {
 
     const liveHost = createDemoLiveHost(cfgMgr.storageDir);
     const snapshots = new SnapshotStore(cfgMgr.storageDir);
-    const srv = new CadenceBridgeServer(liveHost, snapshots, {
-      ...config,
-      bridgeEnabled: true,
-      bridgeHost: hostArg,
-      bridgePort: portArg,
-      bridgeAllowRemote: allowRemote,
-      bridgeAdminToken: tokenArg,
-      bridgeReadOnlyToken: roTokenArg,
-    });
+    const skills = new SkillRegistry(cfgMgr.storageDir);
+    const srv = new CadenceBridgeServer(
+      liveHost,
+      snapshots,
+      {
+        ...config,
+        bridgeEnabled: true,
+        bridgeHost: hostArg,
+        bridgePort: portArg,
+        bridgeAllowRemote: allowRemote,
+        bridgeAdminToken: tokenArg,
+        bridgeReadOnlyToken: roTokenArg,
+      },
+      { storageDir: cfgMgr.storageDir, skills },
+    );
 
     const { url, port } = await srv.start();
     const info = {
@@ -339,10 +510,11 @@ async function main(): Promise<void> {
       url,
       port,
       simulated: true,
+      studioUrl: `${url}/studio`,
       mcpEndpoint: `${url}/mcp`,
       healthEndpoint: `${url}/api/v1/health`,
     };
-    console.log(asJson ? JSON.stringify(info) : `Cadence bridge listening at ${url} (demo simulated LiveHost)`);
+    console.log(asJson ? JSON.stringify(info) : `Cadence bridge listening at ${url} (Studio: ${url}/studio)`);
 
     await new Promise<void>((resolve) => {
       const shutdown = () => {
@@ -377,19 +549,143 @@ async function main(): Promise<void> {
       if (!ok) process.exit(1);
       return;
     }
+    if (sub === "restore") {
+      const id = positionals[2] ?? "";
+      if (!id) throw new Error("Usage: cadence snapshot restore <id>");
+      if (boolFlag("--demo")) {
+        const snap = store.get(id);
+        if (!snap) throw new Error(`Snapshot "${id}" not found`);
+        const demoHost = createDemoLiveHost(cfgMgr.storageDir);
+        const res = await restoreSessionSnapshot(demoHost, snap);
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      const { config } = cfgMgr.load();
+      const baseUrl = (strFlag("--url") ?? `http://${formatHostForUrl(config.bridgeHost)}:${config.bridgePort}`).replace(/\/+$/, "");
+      const token = strFlag("--token") ?? config.bridgeAdminToken;
+      const res = await remoteFetch<Record<string, unknown>>(
+        `${baseUrl}/api/v1/snapshots/${encodeURIComponent(id)}/restore`,
+        token,
+        { method: "POST", body: {} },
+      );
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
     throw new Error(`Unknown snapshot subcommand: "${sub}"`);
   }
 
-  if (cmd === "midi" && sub === "inspect") {
-    const filePath = positionals[2];
-    if (!filePath) throw new Error("Provide path to a .mid file");
-    const decoded = decodeMidiFile(fs.readFileSync(path.resolve(filePath)));
+  if (cmd === "audio" && sub === "analyze") {
+    const wavPath = positionals[2];
+    if (!wavPath) throw new Error("Usage: cadence audio analyze <file.wav> [--ref <ref.wav>] [--bpm N] [--slice-out <dir>] [--json]");
+    const bpm = Number(strFlag("--bpm") ?? 120);
+    const analysis = analyzeWavFile(path.resolve(wavPath), bpm);
+    const refPath = strFlag("--ref");
+    const comparison = refPath ? compareWavAnalyses(analysis, analyzeWavFile(path.resolve(refPath), bpm)) : undefined;
+    const sliceOut = strFlag("--slice-out");
+    const sliceResult = sliceOut ? sliceWavFileToDirectory(path.resolve(wavPath), path.resolve(sliceOut), { bpm }) : undefined;
+
+    const out = { analysis, ...(comparison ? { comparison } : {}), ...(sliceResult ? { sliceResult } : {}) };
+    if (asJson) {
+      console.log(JSON.stringify(out, null, 2));
+    } else {
+      console.log(analysis.summary);
+      if (comparison) console.log("Ref Recommendations:\n  " + (comparison.recommendations.join("\n  ") || "(balanced)"));
+      if (sliceResult) console.log(`Wrote ${sliceResult.slices.length} slices -> ${sliceOut}`);
+    }
+    return;
+  }
+
+  if (cmd === "producer") {
+    if (sub === "init") {
+      const res = initProducerProfile(cfgMgr.storageDir);
+      console.log(asJson ? JSON.stringify(res, null, 2) : `${res.created ? "Created" : "Exists"}: ${res.path}`);
+      return;
+    }
+    if (sub === "show") {
+      const prof = loadProducerProfile(cfgMgr.storageDir);
+      console.log(asJson ? JSON.stringify(prof, null, 2) : prof.hasProfile ? prof.content : `(missing — run cadence producer init)`);
+      return;
+    }
+    throw new Error(`Unknown producer subcommand: "${sub}"`);
+  }
+
+  if (cmd === "chain" && sub === "list") {
+    const store = new FxChainStore(cfgMgr.storageDir);
+    const list = store.list();
     console.log(
       asJson
-        ? JSON.stringify(decoded, null, 2)
-        : `MIDI format=${decoded.format} ppq=${decoded.ticksPerQuarter} bpm=${decoded.bpm} notes=${decoded.notes.length}`,
+        ? JSON.stringify({ chains: list }, null, 2)
+        : list.map((c) => `${c.slug} (${c.builtIn ? "built-in" : "custom"}): ${c.devices.map((d) => d.name).join(" -> ")}`).join("\n"),
     );
     return;
+  }
+
+  if (cmd === "midi") {
+    if (sub === "inspect") {
+      const filePath = positionals[2];
+      if (!filePath) throw new Error("Provide path to a .mid file");
+      const decoded = decodeMidiFile(fs.readFileSync(path.resolve(filePath)));
+      console.log(
+        asJson
+          ? JSON.stringify(decoded, null, 2)
+          : `MIDI format=${decoded.format} ppq=${decoded.ticksPerQuarter} bpm=${decoded.bpm} tracks=${decoded.tracks.length} notes=${decoded.notes.length} cues=${decoded.cuePoints.length}`,
+      );
+      return;
+    }
+    if (sub === "export-pack") {
+      const outDir = positionals[2] ? path.resolve(positionals[2]!) : "";
+      if (!outDir) throw new Error("Usage: cadence midi export-pack <outDir> [--demo | --url U --token T]");
+      fs.mkdirSync(outDir, { recursive: true, mode: 0o755 });
+      const host = createDemoLiveHost(cfgMgr.storageDir);
+      const written: string[] = [];
+
+      if (boolFlag("--demo")) {
+        const sig = getSongTimeSignature(host.song);
+        const sessionMid = encodeMultiTrackMidiFile({
+          tracks: host.song.tracks
+            .filter((t) => t.kind === "midi")
+            .map((t, idx) => ({
+              name: t.name,
+              channel: isDrumTrack(t) ? 9 : idx % 15,
+              notes: t.arrangementClips
+                .filter((c) => c.kind === "midi")
+                .flatMap((c) => (c as LiveMidiClip).notes.map((n) => ({ ...n, startTime: c.startTime + n.startTime }))),
+            })),
+          bpm: host.song.tempo,
+          timeSignature: sig,
+          cuePoints: host.song.cuePoints.map((cp) => ({ name: cp.name, time: cp.time })),
+        });
+        const fullPath = path.join(outDir, "session_full.mid");
+        writeFileAtomic(fullPath, sessionMid, 0o644);
+        written.push(fullPath);
+        for (const t of host.song.tracks) {
+          for (const c of t.arrangementClips) {
+            if (c.kind !== "midi") continue;
+            const buf = encodeMidiFile({ notes: (c as LiveMidiClip).notes, bpm: host.song.tempo, timeSignature: sig, trackName: c.name });
+            const fname = `${t.name}_${c.name}`.replace(/[^a-zA-Z0-9_-]+/g, "_") + ".mid";
+            const fp = path.join(outDir, fname);
+            writeFileAtomic(fp, buf, 0o644);
+            written.push(fp);
+          }
+        }
+      } else {
+        const { config } = cfgMgr.load();
+        const baseUrl = (strFlag("--url") ?? `http://${formatHostForUrl(config.bridgeHost)}:${config.bridgePort}`).replace(/\/+$/, "");
+        const token = strFlag("--token") ?? config.bridgeAdminToken;
+        const res = await fetch(`${baseUrl}/api/v1/midi/export-session`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status} exporting session MIDI`);
+        const fullBuf = Buffer.from(await res.arrayBuffer());
+        const fullPath = path.join(outDir, "session_full.mid");
+        writeFileAtomic(fullPath, fullBuf, 0o644);
+        written.push(fullPath);
+      }
+
+      console.log(asJson ? JSON.stringify({ outDir, files: written }, null, 2) : `Exported ${written.length} .mid file(s) -> ${outDir}`);
+      return;
+    }
   }
 
   if (cmd === "skill") {
@@ -409,6 +705,32 @@ async function main(): Promise<void> {
       return;
     }
     throw new Error(`Unknown skill subcommand: "${sub}"`);
+  }
+
+  if (cmd === "sidecar") {
+    if (sub === "install") {
+      const target = strFlag("--target");
+      const res = installCadenceOscSidecar(target);
+      console.log(
+        asJson
+          ? JSON.stringify(res, null, 2)
+          : `Installed CadenceOSC Remote Script -> ${res.installedDir}\nSelect 'CadenceOSC' under Ableton Live -> Settings -> MIDI -> Control Surface.`,
+      );
+      return;
+    }
+    if (sub === "ping") {
+      const { config } = cfgMgr.load();
+      const osc = new AbletonOscSidecar(config);
+      try {
+        const res = await osc.ping(1000);
+        console.log(asJson ? JSON.stringify(res, null, 2) : `OSC connected=${res.connected} (${res.error ?? `${res.latencyMs}ms`})`);
+        if (!res.connected && config.oscEnabled) process.exit(1);
+      } finally {
+        osc.close();
+      }
+      return;
+    }
+    throw new Error(`Unknown sidecar subcommand: "${sub}"`);
   }
 
   if (asJson) {

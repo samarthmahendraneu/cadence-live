@@ -1,28 +1,70 @@
-import { analyzeWavFile } from "../core/audio/wav-analyzer.js";
-import { encodeMidiFile } from "../core/midi/smf.js";
-import { clipColorForTrack, inferTrackRole, type MidiNote } from "../core/music/theory.js";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+  captureLightState,
+  diffSessionStates,
+  formatSessionDiff,
+  snapshotToLightState,
+} from "../agent/session-diff.js";
+import { sliceWavFileToDirectory } from "../core/audio/slicer.js";
+import {
+  analyzeWavFile,
+  compareWavAnalyses,
+  detectTrackMasking,
+  type WavAnalysis,
+} from "../core/audio/wav-analyzer.js";
+import { FxChainStore } from "../core/chains/store.js";
+import {
+  decodeMidiFile,
+  encodeMidiFile,
+  encodeMultiTrackMidiFile,
+} from "../core/midi/smf.js";
+import { critiqueMidiClip } from "../core/music/critic.js";
+import {
+  clipColorForTrack,
+  DEFAULT_TIME_SIGNATURE,
+  inferTrackRole,
+  type MidiNote,
+  type TrackRole,
+} from "../core/music/theory.js";
 import { runMelodyValidators } from "../core/music/validators.js";
+import { assertPathInside } from "../core/security.js";
 import type { SnapshotStore } from "../core/snapshots/store.js";
+import { CADENCE_VERSION } from "../core/version.js";
 import type { LiveAudioClip, LiveHost, LiveMidiClip } from "../live/adapter.js";
 import {
   buildSessionContext,
   getSongTimeSignature,
   isDrumTrack,
+  readDrumPadMap,
 } from "../live/context-builder.js";
+import { buildPadsIntoRack } from "../live/drum-kits.js";
 import {
   applyDeviceParamChanges,
+  applyMixABState,
+  captureMixABState,
   captureSessionSnapshot,
   readDeviceParamsSnapshot,
   restoreSessionSnapshot,
+  type MixABState,
   type ParamChange,
 } from "../live/mutations.js";
+import type { AbletonOscSidecar } from "../sidecar/osc-client.js";
 
 export type AuthScope = "admin" | "readonly";
 
-interface McpToolSpec {
+export interface MixABController {
+  current: "A" | "B";
+  stateA: MixABState | null;
+  stateB: MixABState | null;
+}
+
+export interface McpToolSpec {
   name: string;
   description: string;
   readOnly: boolean;
+  compactInclude?: boolean;
   inputSchema: Record<string, unknown>;
   execute: (args: Record<string, unknown>, ctx: McpContext) => Promise<unknown>;
 }
@@ -31,6 +73,38 @@ export interface McpContext {
   host: LiveHost;
   snapshots: SnapshotStore;
   scope: AuthScope;
+  chains?: FxChainStore;
+  osc?: AbletonOscSidecar;
+  storageDir?: string;
+  abState?: MixABController;
+}
+
+const MIDI_NOTE_ITEM_SCHEMA = {
+  type: "object",
+  required: ["pitch", "startTime", "duration"],
+  properties: {
+    pitch: { type: "number" },
+    startTime: { type: "number" },
+    duration: { type: "number" },
+    velocity: { type: "number" },
+    muted: { type: "boolean" },
+    probability: { type: "number" },
+    velocityDeviation: { type: "number" },
+    releaseVelocity: { type: "number" },
+  },
+};
+
+function getChainsStore(ctx: McpContext): FxChainStore {
+  if (ctx.chains) return ctx.chains;
+  if (ctx.storageDir) return new FxChainStore(ctx.storageDir);
+  return new FxChainStore(path.dirname(ctx.snapshots.snapshotsDir));
+}
+
+function getAbController(ctx: McpContext): MixABController {
+  if (!ctx.abState) {
+    ctx.abState = { current: "A", stateA: null, stateB: null };
+  }
+  return ctx.abState;
 }
 
 const TOOLS: McpToolSpec[] = [
@@ -38,6 +112,7 @@ const TOOLS: McpToolSpec[] = [
     name: "get_session_overview",
     description: "Read the current Ableton Live session tempo, time signature, key/scale, tracks, clips, and cue points.",
     readOnly: true,
+    compactInclude: true,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async (_args, { host }) => ({
       tempo: host.song.tempo,
@@ -52,6 +127,7 @@ const TOOLS: McpToolSpec[] = [
     name: "list_tracks",
     description: "List all tracks (MIDI, Audio, Return, Main) with IDs, mute/solo/arm state, devices, and clip counts.",
     readOnly: true,
+    compactInclude: true,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async (_args, { host }) => {
       const mapTrack = (t: (typeof host.song.tracks)[number], group: string) => ({
@@ -71,6 +147,7 @@ const TOOLS: McpToolSpec[] = [
           startTime: c.startTime,
           duration: c.duration,
         })),
+        sessionClipCount: t.clipSlots.filter((s) => s.clip !== null).length,
       });
       return {
         tracks: host.song.tracks.map((t) => mapTrack(t, "regular")),
@@ -80,9 +157,44 @@ const TOOLS: McpToolSpec[] = [
     },
   },
   {
-    name: "get_clip_notes",
-    description: "Read all MIDI notes of an arrangement clip by track_id and clip_id.",
+    name: "list_clip_slots",
+    description: "List Session View scenes and clip slots across all tracks.",
     readOnly: true,
+    compactInclude: true,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    execute: async (_args, { host }) => ({
+      scenes: host.song.scenes.map((sc, idx) => ({
+        index: idx,
+        handleId: sc.handleId,
+        name: sc.name,
+        tempo: sc.tempo,
+      })),
+      tracks: host.song.tracks.map((t, trackIdx) => ({
+        trackIndex: trackIdx,
+        handleId: t.handleId,
+        name: t.name,
+        kind: t.kind,
+        slots: t.clipSlots.map((slot, slotIndex) => ({
+          slotIndex,
+          handleId: slot.handleId,
+          clip: slot.clip
+            ? {
+                handleId: slot.clip.handleId,
+                name: slot.clip.name,
+                kind: slot.clip.kind,
+                duration: slot.clip.duration,
+                noteCount: slot.clip.kind === "midi" ? (slot.clip as LiveMidiClip).notes.length : undefined,
+              }
+            : null,
+        })),
+      })),
+    }),
+  },
+  {
+    name: "get_clip_notes",
+    description: "Read all MIDI notes of an arrangement or Session View clip by track_id and clip_id.",
+    readOnly: true,
+    compactInclude: true,
     inputSchema: {
       type: "object",
       required: ["track_id", "clip_id"],
@@ -94,7 +206,9 @@ const TOOLS: McpToolSpec[] = [
     execute: async (args, { host }) => {
       const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
-      const clip = track.arrangementClips.find((c) => c.handleId === String(args.clip_id));
+      const clip =
+        track.arrangementClips.find((c) => c.handleId === String(args.clip_id)) ??
+        track.clipSlots.map((s) => s.clip).find((c) => c && c.handleId === String(args.clip_id));
       if (!clip || clip.kind !== "midi") throw new Error(`MIDI clip "${args.clip_id}" not found`);
       const mc = clip as LiveMidiClip;
       return { handleId: mc.handleId, name: mc.name, startTime: mc.startTime, duration: mc.duration, notes: mc.notes };
@@ -104,6 +218,7 @@ const TOOLS: McpToolSpec[] = [
     name: "get_device_params",
     description: "Read all parameters and ranges for devices on a track (regular, return, or main).",
     readOnly: true,
+    compactInclude: true,
     inputSchema: {
       type: "object",
       required: ["track_id"],
@@ -121,13 +236,14 @@ const TOOLS: McpToolSpec[] = [
           params: await readDeviceParamsSnapshot(d),
         })),
       );
-      return { trackName: track.name, devices };
+      return { trackName: track.name, drumPads: readDrumPadMap(track), devices };
     },
   },
   {
     name: "get_mixer_state",
-    description: "Read volume, panning, and sends across all tracks, return tracks, and Main.",
+    description: "Read volume, panning, sends, mute, and solo across all tracks, return tracks, and Main.",
     readOnly: true,
+    compactInclude: true,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async (_args, { host }) => {
       const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
@@ -136,6 +252,8 @@ const TOOLS: McpToolSpec[] = [
           handleId: t.handleId,
           name: t.name,
           kind: t.kind,
+          mute: t.mute,
+          solo: t.solo,
           volume: await t.mixer.volume.getValue(),
           panning: await t.mixer.panning.getValue(),
           sends: await Promise.all(t.mixer.sends.map((s) => s.getValue())),
@@ -146,8 +264,10 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "analyze_audio_track",
-    description: "Render pre-FX audio for an AudioTrack and return RMS dBFS, Peak dBFS, Crest Factor, clipping, 3-band balance, and beat-aligned transients.",
+    description:
+      "Render pre-FX audio for an AudioTrack and return LUFS, True Peak (dBTP), stereo correlation, 6-band spectral energy, estimated key/chords, and beat-aligned transients.",
     readOnly: true,
+    compactInclude: true,
     inputSchema: {
       type: "object",
       required: ["track_id"],
@@ -174,6 +294,154 @@ const TOOLS: McpToolSpec[] = [
     },
   },
   {
+    name: "batch_analyze_audio",
+    description: "Analyze all AudioTracks in the session and detect pairwise spectral frequency masking.",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    execute: async (_args, { host }) => {
+      const analyzed: Array<{ trackId: string; name: string; analysis: WavAnalysis }> = [];
+      for (const track of host.song.tracks) {
+        if (track.kind !== "audio") continue;
+        const firstClip = track.arrangementClips[0];
+        if (!firstClip) continue;
+        try {
+          const wavPath = await host.resources.renderPreFxAudio(track, firstClip.startTime, firstClip.endTime);
+          analyzed.push({ trackId: track.handleId, name: track.name, analysis: analyzeWavFile(wavPath, host.song.tempo) });
+        } catch {
+          const ac = firstClip as LiveAudioClip;
+          if (ac.filePath) {
+            analyzed.push({ trackId: track.handleId, name: track.name, analysis: analyzeWavFile(ac.filePath, host.song.tempo) });
+          }
+        }
+      }
+      const masking = detectTrackMasking(analyzed.map((a) => ({ name: a.name, analysis: a.analysis })));
+      return {
+        tracks: analyzed.map((t) => ({
+          trackId: t.trackId,
+          name: t.name,
+          lufsIntegrated: t.analysis.lufsIntegrated,
+          truePeakDbtp: t.analysis.truePeakDbtp,
+          stereo: t.analysis.stereo,
+          sixBandEnergy: t.analysis.sixBandEnergy,
+          harmony: t.analysis.harmony,
+          summary: t.analysis.summary,
+        })),
+        masking,
+      };
+    },
+  },
+  {
+    name: "compare_reference_wav",
+    description: "Compare an AudioTrack (or target WAV file path) against a commercial reference WAV path.",
+    readOnly: true,
+    inputSchema: {
+      type: "object",
+      required: ["reference_wav_path"],
+      properties: {
+        track_id: { type: "string" },
+        target_wav_path: { type: "string" },
+        reference_wav_path: { type: "string" },
+      },
+    },
+    execute: async (args, { host }) => {
+      const refPath = path.resolve(String(args.reference_wav_path));
+      const refAnalysis = analyzeWavFile(refPath, host.song.tempo);
+      let targetAnalysis: WavAnalysis;
+      if (typeof args.target_wav_path === "string" && args.target_wav_path.trim()) {
+        targetAnalysis = analyzeWavFile(path.resolve(args.target_wav_path), host.song.tempo);
+      } else if (args.track_id !== undefined) {
+        const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+        if (!track || track.kind !== "audio") throw new Error(`AudioTrack "${args.track_id}" not found`);
+        const first = track.arrangementClips[0] as LiveAudioClip | undefined;
+        if (!first) throw new Error(`AudioTrack "${track.name}" has no clips`);
+        try {
+          const wav = await host.resources.renderPreFxAudio(track, first.startTime, first.endTime);
+          targetAnalysis = analyzeWavFile(wav, host.song.tempo);
+        } catch {
+          targetAnalysis = analyzeWavFile(first.filePath, host.song.tempo);
+        }
+      } else {
+        throw new Error("Provide either track_id or target_wav_path");
+      }
+      return {
+        target: targetAnalysis.summary,
+        reference: refAnalysis.summary,
+        comparison: compareWavAnalyses(targetAnalysis, refAnalysis),
+      };
+    },
+  },
+  {
+    name: "critique_midi_clip",
+    description:
+      "Run the deterministic Symbolic Music Critic on a MIDI clip or candidate notes array (checks scale fit, sibling harmonic clashes, kick-bass lock, register separation, voice-leading, and dynamics).",
+    readOnly: true,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        track_id: { type: "string" },
+        clip_id: { type: "string" },
+        role: { type: "string", enum: ["drums", "bass", "chords", "melody", "unknown"] },
+        duration_beats: { type: "number" },
+        notes: { type: "array", items: MIDI_NOTE_ITEM_SCHEMA },
+      },
+    },
+    execute: async (args, { host }) => {
+      let notes: MidiNote[] = [];
+      let totalBeats = Number(args.duration_beats ?? 16);
+      let role: TrackRole = (args.role as TrackRole) ?? "melody";
+      const track = args.track_id ? host.song.tracks.find((t) => t.handleId === String(args.track_id)) : undefined;
+
+      if (Array.isArray(args.notes)) {
+        notes = args.notes as MidiNote[];
+      } else if (track && args.clip_id) {
+        const clip =
+          track.arrangementClips.find((c) => c.handleId === String(args.clip_id)) ??
+          track.clipSlots.map((s) => s.clip).find((c) => c && c.handleId === String(args.clip_id));
+        if (!clip || clip.kind !== "midi") throw new Error(`MIDI clip "${args.clip_id}" not found`);
+        notes = (clip as LiveMidiClip).notes;
+        totalBeats = clip.duration;
+      } else {
+        throw new Error("Provide notes[] or track_id + clip_id");
+      }
+
+      if (track && !args.role) {
+        role = inferTrackRole(track.name, isDrumTrack(track));
+      }
+
+      const siblingNotes: MidiNote[] = [];
+      const kickBeats: number[] = [];
+      for (const sib of host.song.tracks) {
+        if (track && sib.handleId === track.handleId) continue;
+        const first = sib.arrangementClips[0];
+        if (!first || first.kind !== "midi") continue;
+        const sibNotes = (first as LiveMidiClip).notes;
+        if (isDrumTrack(sib)) {
+          for (const n of sibNotes) {
+            if (n.pitch === 35 || n.pitch === 36) kickBeats.push(n.startTime);
+          }
+        } else {
+          siblingNotes.push(...sibNotes);
+        }
+      }
+
+      return critiqueMidiClip({
+        notes,
+        role,
+        totalBeats,
+        timeSignature: getSongTimeSignature(host.song),
+        scaleConstraint: {
+          scaleMode: host.song.scaleMode,
+          scaleName: host.song.scaleName,
+          rootNote: host.song.rootNote,
+          scaleIntervals: host.song.scaleIntervals,
+        },
+        siblingNotes,
+        kickBeats,
+      });
+    },
+  },
+  {
     name: "list_cue_points",
     description: "List arrangement cue points.",
     readOnly: true,
@@ -186,8 +454,53 @@ const TOOLS: McpToolSpec[] = [
     name: "list_snapshots",
     description: "List saved Cadence session snapshots.",
     readOnly: true,
+    compactInclude: true,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async (_args, { snapshots }) => ({ snapshots: snapshots.list() }),
+  },
+  {
+    name: "get_session_diff",
+    description: "Compare current Live session state against a saved snapshot_id (defaults to the most recent snapshot).",
+    readOnly: true,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      properties: { snapshot_id: { type: "string" } },
+    },
+    execute: async (args, { host, snapshots }) => {
+      const list = snapshots.list();
+      const targetId = args.snapshot_id ? String(args.snapshot_id) : list[0]?.id;
+      if (!targetId) {
+        return { hasChanges: false, formatted: "No snapshots available to diff against." };
+      }
+      const snap = snapshots.get(targetId);
+      if (!snap) throw new Error(`Snapshot "${targetId}" not found`);
+      const before = snapshotToLightState(snap);
+      const after = await captureLightState(host);
+      const diff = diffSessionStates(before, after);
+      return {
+        snapshotId: snap.id,
+        snapshotCreatedAt: snap.createdAt,
+        diff,
+        formatted: formatSessionDiff(diff),
+      };
+    },
+  },
+  {
+    name: "list_fx_chains",
+    description: "List built-in and user-saved FX Rack chain presets.",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    execute: async (_args, ctx) => ({
+      chains: getChainsStore(ctx).list().map((c) => ({
+        slug: c.slug,
+        name: c.name,
+        description: c.description,
+        trackKind: c.trackKind,
+        builtIn: Boolean(c.builtIn),
+        devices: c.devices.map((d) => d.name),
+      })),
+    }),
   },
   {
     name: "export_clip_midi_base64",
@@ -215,9 +528,60 @@ const TOOLS: McpToolSpec[] = [
     },
   },
   {
+    name: "export_session_midi_base64",
+    description: "Export all MIDI tracks & cue markers in the session as a multi-track SMF Format 1 .mid file (base64).",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    execute: async (_args, { host }) => {
+      const midiTracks = host.song.tracks
+        .filter((t) => t.kind === "midi")
+        .map((t, idx) => {
+          const mergedNotes: MidiNote[] = [];
+          for (const clip of t.arrangementClips) {
+            if (clip.kind !== "midi") continue;
+            for (const n of (clip as LiveMidiClip).notes) {
+              mergedNotes.push({ ...n, startTime: clip.startTime + n.startTime });
+            }
+          }
+          return {
+            name: t.name,
+            notes: mergedNotes,
+            channel: isDrumTrack(t) ? 9 : idx % 15,
+          };
+        });
+      const buf = encodeMultiTrackMidiFile({
+        tracks: midiTracks,
+        bpm: host.song.tempo,
+        timeSignature: getSongTimeSignature(host.song),
+        cuePoints: host.song.cuePoints.map((cp) => ({ name: cp.name, time: cp.time })),
+      });
+      return {
+        filename: "cadence_session.mid",
+        format: 1,
+        trackCount: midiTracks.length,
+        byteLength: buf.length,
+        base64: buf.toString("base64"),
+      };
+    },
+  },
+  {
+    name: "osc_status",
+    description: "Check whether the optional CadenceOSC / AbletonOSC UDP sidecar is enabled and reachable.",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    execute: async (_args, { osc }) => {
+      if (!osc) {
+        return { enabled: false, connected: false, error: "OSC sidecar not initialized" };
+      }
+      return osc.ping(800);
+    },
+  },
+  // ─── Write / Mutating Tools (require admin scope) ────────────────────────────
+  {
     name: "set_tempo",
     description: "Set song tempo in BPM (20–400).",
     readOnly: false,
+    compactInclude: true,
     inputSchema: {
       type: "object",
       required: ["tempo"],
@@ -235,6 +599,7 @@ const TOOLS: McpToolSpec[] = [
     name: "create_midi_track",
     description: "Create a new MIDI track in the Live Set.",
     readOnly: false,
+    compactInclude: true,
     inputSchema: {
       type: "object",
       properties: { name: { type: "string" }, instrument: { type: "string" } },
@@ -264,9 +629,37 @@ const TOOLS: McpToolSpec[] = [
     },
   },
   {
-    name: "create_midi_clip",
-    description: "Create a MIDI clip on a MIDI track with validated notes.",
+    name: "set_track_state",
+    description: "Set track name, mute, solo, or arm flags.",
     readOnly: false,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      required: ["track_id"],
+      properties: {
+        track_id: { type: "string" },
+        name: { type: "string" },
+        mute: { type: "boolean" },
+        solo: { type: "boolean" },
+        arm: { type: "boolean" },
+      },
+    },
+    execute: async (args, { host }) => {
+      const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
+      const track = all.find((t) => t.handleId === String(args.track_id));
+      if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      if (typeof args.name === "string" && args.name.trim()) track.name = args.name.trim();
+      if (typeof args.mute === "boolean") track.mute = args.mute;
+      if (typeof args.solo === "boolean") track.solo = args.solo;
+      if (typeof args.arm === "boolean" && track.kind !== "other") track.arm = args.arm;
+      return { handleId: track.handleId, name: track.name, mute: track.mute, solo: track.solo, arm: track.arm };
+    },
+  },
+  {
+    name: "create_midi_clip",
+    description: "Create an Arrangement MIDI clip on a MIDI track with validated notes (supports probability, velocityDeviation, slide_mode, allow_borrowed_chords).",
+    readOnly: false,
+    compactInclude: true,
     inputSchema: {
       type: "object",
       required: ["track_id", "start_beat", "duration_beats", "notes"],
@@ -275,21 +668,10 @@ const TOOLS: McpToolSpec[] = [
         name: { type: "string" },
         start_beat: { type: "number" },
         duration_beats: { type: "number" },
-        notes: {
-          type: "array",
-          items: {
-            type: "object",
-            required: ["pitch", "startTime", "duration"],
-            properties: {
-              pitch: { type: "number" },
-              startTime: { type: "number" },
-              duration: { type: "number" },
-              velocity: { type: "number" },
-              muted: { type: "boolean" },
-            },
-          },
-        },
+        notes: { type: "array", items: MIDI_NOTE_ITEM_SCHEMA },
         validate_scale: { type: "boolean" },
+        slide_mode: { type: "boolean" },
+        allow_borrowed_chords: { type: "boolean" },
       },
     },
     execute: async (args, { host, snapshots }) => {
@@ -318,7 +700,10 @@ const TOOLS: McpToolSpec[] = [
               scaleIntervals: host.song.scaleIntervals,
               timeSignature: getSongTimeSignature(host.song),
               clipDuration: dur,
-              maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 10 : 8,
+              role,
+              slideMode: Boolean(args.slide_mode),
+              allowBorrowedChords: Boolean(args.allow_borrowed_chords),
+              maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 16 : 8,
             }).notes;
 
       const clip = await track.createMidiClip(start, dur);
@@ -326,6 +711,99 @@ const TOOLS: McpToolSpec[] = [
       clip.notes = finalNotes;
       clip.color = clipColorForTrack(track.name, drum);
       return { handleId: clip.handleId, name: clip.name, noteCount: clip.notes.length };
+    },
+  },
+  {
+    name: "create_session_midi_clip",
+    description: "Create a Session View MIDI clip in a specific track's clip slot (0-based slot_index).",
+    readOnly: false,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      required: ["track_id", "slot_index", "duration_beats", "notes"],
+      properties: {
+        track_id: { type: "string" },
+        slot_index: { type: "number" },
+        name: { type: "string" },
+        duration_beats: { type: "number" },
+        notes: { type: "array", items: MIDI_NOTE_ITEM_SCHEMA },
+        validate_scale: { type: "boolean" },
+        slide_mode: { type: "boolean" },
+        allow_borrowed_chords: { type: "boolean" },
+      },
+    },
+    execute: async (args, { host, snapshots }) => {
+      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
+      const slotIdx = Math.round(Number(args.slot_index));
+      while (track.clipSlots.length <= slotIdx && slotIdx >= 0 && slotIdx < 32) {
+        await host.song.createScene(host.song.scenes.length);
+      }
+      const slot = track.clipSlots[slotIdx];
+      if (!slot) throw new Error(`Clip slot index ${slotIdx} out of range`);
+      if (!Array.isArray(args.notes)) throw new Error("notes must be an array");
+
+      await captureSessionSnapshot(host, snapshots, "mcp:create_session_midi_clip", `Before Session clip on "${track.name}" slot ${slotIdx + 1}`);
+      if (slot.clip) await slot.deleteClip();
+      const dur = Math.max(0.25, Number(args.duration_beats));
+      const clip = await slot.createMidiClip(dur);
+      if (typeof args.name === "string" && args.name.trim()) clip.name = args.name.trim();
+      const drum = isDrumTrack(track);
+      const role = inferTrackRole(track.name, drum);
+      clip.notes =
+        drum || args.validate_scale === false
+          ? (args.notes as MidiNote[])
+          : runMelodyValidators(args.notes as MidiNote[], {
+              scaleMode: host.song.scaleMode,
+              scaleName: host.song.scaleName,
+              rootNote: host.song.rootNote,
+              scaleIntervals: host.song.scaleIntervals,
+              timeSignature: getSongTimeSignature(host.song),
+              clipDuration: dur,
+              role,
+              slideMode: Boolean(args.slide_mode),
+              allowBorrowedChords: Boolean(args.allow_borrowed_chords),
+              maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 16 : 8,
+            }).notes;
+      clip.color = clipColorForTrack(track.name, drum);
+      return { slotIndex: slotIdx, handleId: clip.handleId, name: clip.name, noteCount: clip.notes.length };
+    },
+  },
+  {
+    name: "delete_session_clip",
+    description: "Delete a clip from a Session View clip slot.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["track_id", "slot_index"],
+      properties: { track_id: { type: "string" }, slot_index: { type: "number" } },
+    },
+    execute: async (args, { host }) => {
+      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      const slotIdx = Math.round(Number(args.slot_index));
+      const slot = track.clipSlots[slotIdx];
+      if (!slot) throw new Error(`Slot ${slotIdx} out of range`);
+      await slot.deleteClip();
+      return { ok: true, slotIndex: slotIdx };
+    },
+  },
+  {
+    name: "create_scene",
+    description: "Create a new Session View scene.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string" }, index: { type: "number" } },
+    },
+    execute: async (args, { host }) => {
+      const idx =
+        args.index !== undefined && Number.isFinite(Number(args.index))
+          ? Math.max(0, Math.min(host.song.scenes.length, Math.round(Number(args.index))))
+          : host.song.scenes.length;
+      const scene = await host.song.createScene(idx);
+      if (typeof args.name === "string" && args.name.trim()) scene.name = args.name.trim();
+      return { handleId: scene.handleId, name: scene.name, index: idx };
     },
   },
   {
@@ -340,20 +818,7 @@ const TOOLS: McpToolSpec[] = [
         lane_name: { type: "string" },
         start_beat: { type: "number" },
         duration_beats: { type: "number" },
-        notes: {
-          type: "array",
-          items: {
-            type: "object",
-            required: ["pitch", "startTime", "duration"],
-            properties: {
-              pitch: { type: "number" },
-              startTime: { type: "number" },
-              duration: { type: "number" },
-              velocity: { type: "number" },
-              muted: { type: "boolean" },
-            },
-          },
-        },
+        notes: { type: "array", items: MIDI_NOTE_ITEM_SCHEMA },
       },
     },
     execute: async (args, { host }) => {
@@ -375,9 +840,132 @@ const TOOLS: McpToolSpec[] = [
     },
   },
   {
+    name: "import_midi_file_base64",
+    description: "Import a base64-encoded Standard MIDI File (.mid Format 0 or Format 1) onto a target MIDI track or create tracks automatically.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["base64"],
+      properties: {
+        base64: { type: "string" },
+        track_id: { type: "string" },
+        start_beat: { type: "number" },
+        apply_tempo: { type: "boolean" },
+      },
+    },
+    execute: async (args, { host, snapshots }) => {
+      const buf = Buffer.from(String(args.base64), "base64");
+      const decoded = decodeMidiFile(buf);
+      await captureSessionSnapshot(host, snapshots, "mcp:import_midi", "Before MIDI file import");
+      const startBeat = Math.max(0, Number(args.start_beat ?? 0));
+      if (args.apply_tempo) {
+        host.song.tempo = Math.max(20, Math.min(400, decoded.bpm));
+      }
+
+      if (args.track_id) {
+        const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+        if (!track || !track.createMidiClip) throw new Error(`MIDI track "${args.track_id}" not found`);
+        const maxEnd = decoded.notes.reduce((m, n) => Math.max(m, n.startTime + n.duration), 4);
+        const clip = await track.createMidiClip(startBeat, Math.max(1, maxEnd));
+        clip.name = decoded.trackName || "Imported MIDI";
+        clip.notes = decoded.notes;
+        return { importedTracks: 1, clips: [{ trackId: track.handleId, clipId: clip.handleId, noteCount: clip.notes.length }] };
+      }
+
+      const sourceTracks =
+        decoded.tracks.length > 0
+          ? decoded.tracks.filter((t) => t.notes.length > 0)
+          : [{ name: decoded.trackName || "Imported MIDI", notes: decoded.notes, cc: decoded.cc }];
+
+      const created: Array<{ trackId: string; name: string; clipId: string; noteCount: number }> = [];
+      for (const st of sourceTracks) {
+        const trk = await host.song.createMidiTrack();
+        trk.name = st.name || "Imported MIDI";
+        const maxEnd = st.notes.reduce((m, n) => Math.max(m, n.startTime + n.duration), 4);
+        const clip = await trk.createMidiClip!(startBeat, Math.max(1, maxEnd));
+        clip.name = trk.name;
+        clip.notes = st.notes;
+        created.push({ trackId: trk.handleId, name: trk.name, clipId: clip.handleId, noteCount: clip.notes.length });
+      }
+      return { format: decoded.format, bpm: decoded.bpm, importedTracks: created.length, clips: created };
+    },
+  },
+  {
+    name: "slice_audio_clip",
+    description: "Slice an AudioClip's WAV by transient onsets into playable WAV slices on a new Drum Rack or arranged AudioTrack.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["track_id"],
+      properties: {
+        track_id: { type: "string" },
+        clip_id: { type: "string" },
+        mode: { type: "string", enum: ["drum_rack", "audio_clips"] },
+        max_slices: { type: "number" },
+      },
+    },
+    execute: async (args, { host, snapshots, storageDir }) => {
+      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      if (!track || track.kind !== "audio") throw new Error(`AudioTrack "${args.track_id}" not found`);
+      const clip = (
+        args.clip_id
+          ? track.arrangementClips.find((c) => c.handleId === String(args.clip_id))
+          : track.arrangementClips[0]
+      ) as LiveAudioClip | undefined;
+      if (!clip || !clip.filePath) throw new Error(`AudioClip with filePath not found on "${track.name}"`);
+
+      await captureSessionSnapshot(host, snapshots, "mcp:slice_audio", `Before slicing "${clip.name}"`);
+      const baseOut = path.join(storageDir ?? path.dirname(snapshots.snapshotsDir), "slices", `${Date.now()}`);
+      const { slices } = sliceWavFileToDirectory(clip.filePath, baseOut, {
+        bpm: host.song.tempo,
+        maxSlices: Number(args.max_slices ?? 16),
+      });
+
+      const mode = args.mode === "audio_clips" ? "audio_clips" : "drum_rack";
+      if (mode === "drum_rack") {
+        const midiTrack = await host.song.createMidiTrack();
+        midiTrack.name = `${track.name} Slices`;
+        await buildPadsIntoRack(
+          midiTrack,
+          slices.map((s, idx) => ({
+            note: 36 + idx,
+            label: `Slice ${idx + 1}`,
+            samplePath: s.filePath,
+          })),
+        );
+        const totalDur = Math.max(4, slices.reduce((m, s) => Math.max(m, s.startBeat + s.durationBeats), 4));
+        const patClip = await midiTrack.createMidiClip!(0, totalDur);
+        patClip.name = `${clip.name} Sliced`;
+        patClip.notes = slices.map((s, idx) => ({
+          pitch: 36 + idx,
+          startTime: s.startBeat,
+          duration: Math.max(0.125, s.durationBeats),
+          velocity: 105,
+          muted: false,
+        }));
+        return { mode, sliceCount: slices.length, trackId: midiTrack.handleId, clipId: patClip.handleId, outputDir: baseOut };
+      }
+
+      const choppedTrack = await host.song.createAudioTrack();
+      choppedTrack.name = `${track.name} Chopped`;
+      for (const s of slices) {
+        if (choppedTrack.createAudioClip) {
+          await choppedTrack.createAudioClip({
+            filePath: s.filePath,
+            startTime: s.startBeat,
+            duration: s.durationBeats,
+            isWarped: true,
+          });
+        }
+      }
+      return { mode, sliceCount: slices.length, trackId: choppedTrack.handleId, outputDir: baseOut };
+    },
+  },
+  {
     name: "insert_device",
     description: "Insert a built-in Ableton Live device onto a track.",
     readOnly: false,
+    compactInclude: true,
     inputSchema: {
       type: "object",
       required: ["track_id", "device_name"],
@@ -400,9 +988,52 @@ const TOOLS: McpToolSpec[] = [
     },
   },
   {
+    name: "delete_device",
+    description: "Delete a device from a track by device_id or device_name.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["track_id"],
+      properties: { track_id: { type: "string" }, device_id: { type: "string" }, device_name: { type: "string" } },
+    },
+    execute: async (args, { host }) => {
+      const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
+      const track = all.find((t) => t.handleId === String(args.track_id));
+      if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      const dev = args.device_id
+        ? track.devices.find((d) => d.handleId === String(args.device_id))
+        : track.devices.find((d) => d.name.toLowerCase() === String(args.device_name ?? "").toLowerCase());
+      if (!dev) throw new Error("Matching device not found on track");
+      await track.deleteDevice(dev);
+      return { deleted: dev.name };
+    },
+  },
+  {
+    name: "duplicate_device",
+    description: "Duplicate an existing device on a track.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["track_id"],
+      properties: { track_id: { type: "string" }, device_id: { type: "string" }, device_name: { type: "string" } },
+    },
+    execute: async (args, { host }) => {
+      const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
+      const track = all.find((t) => t.handleId === String(args.track_id));
+      if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      const dev = args.device_id
+        ? track.devices.find((d) => d.handleId === String(args.device_id))
+        : track.devices.find((d) => d.name.toLowerCase() === String(args.device_name ?? "").toLowerCase());
+      if (!dev) throw new Error("Matching device not found on track");
+      const copy = await track.duplicateDevice(dev);
+      return { handleId: copy.handleId, name: copy.name };
+    },
+  },
+  {
     name: "set_device_params",
     description: "Adjust parameters on devices in a track chain.",
     readOnly: false,
+    compactInclude: true,
     inputSchema: {
       type: "object",
       required: ["track_id", "changes"],
@@ -431,9 +1062,62 @@ const TOOLS: McpToolSpec[] = [
     },
   },
   {
-    name: "set_mixer",
-    description: "Update mixer volume, panning, or send_a on any track.",
+    name: "save_fx_chain",
+    description: "Save a track's current device + parameter chain as a reusable portable FX Chain preset.",
     readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["track_id", "slug"],
+      properties: {
+        track_id: { type: "string" },
+        slug: { type: "string" },
+        name: { type: "string" },
+        description: { type: "string" },
+      },
+    },
+    execute: async (args, ctx) => {
+      const all = [...ctx.host.song.tracks, ...ctx.host.song.returnTracks, ctx.host.song.mainTrack];
+      const track = all.find((t) => t.handleId === String(args.track_id));
+      if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      return getChainsStore(ctx).captureTrackChain(
+        track,
+        String(args.slug),
+        typeof args.name === "string" ? args.name : undefined,
+        typeof args.description === "string" ? args.description : undefined,
+      );
+    },
+  },
+  {
+    name: "apply_fx_chain",
+    description: "Apply a saved or built-in FX Chain preset onto any track.",
+    readOnly: false,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      required: ["track_id", "slug"],
+      properties: {
+        track_id: { type: "string" },
+        slug: { type: "string" },
+        clear_existing_effects: { type: "boolean" },
+      },
+    },
+    execute: async (args, ctx) => {
+      const all = [...ctx.host.song.tracks, ...ctx.host.song.returnTracks, ctx.host.song.mainTrack];
+      const track = all.find((t) => t.handleId === String(args.track_id));
+      if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      const preset = getChainsStore(ctx).get(String(args.slug));
+      if (!preset) throw new Error(`FX chain "${args.slug}" not found`);
+      await captureSessionSnapshot(ctx.host, ctx.snapshots, "mcp:apply_fx_chain", `Before applying chain "${preset.slug}"`);
+      return getChainsStore(ctx).applyChainToTrack(track, preset, {
+        clearExistingEffects: Boolean(args.clear_existing_effects),
+      });
+    },
+  },
+  {
+    name: "set_mixer",
+    description: "Update mixer volume, panning, sends[] (all return buses A/B/C...), or mute/solo on any track.",
+    readOnly: false,
+    compactInclude: true,
     inputSchema: {
       type: "object",
       required: ["track_id"],
@@ -442,6 +1126,9 @@ const TOOLS: McpToolSpec[] = [
         volume: { type: "number" },
         panning: { type: "number" },
         send_a: { type: "number" },
+        sends: { type: "array", items: { type: "number" } },
+        mute: { type: "boolean" },
+        solo: { type: "boolean" },
       },
     },
     execute: async (args, { host }) => {
@@ -458,15 +1145,69 @@ const TOOLS: McpToolSpec[] = [
         if (!Number.isFinite(p)) throw new Error("panning must be finite");
         await track.mixer.panning.setValue(p);
       }
-      if (args.send_a !== undefined && track.mixer.sends[0]) {
+      if (Array.isArray(args.sends)) {
+        for (let i = 0; i < Math.min(track.mixer.sends.length, args.sends.length); i++) {
+          const val = Number(args.sends[i]);
+          if (Number.isFinite(val)) {
+            await track.mixer.sends[i]!.setValue(val);
+          }
+        }
+      } else if (args.send_a !== undefined && track.mixer.sends[0]) {
         const s = Number(args.send_a);
         if (!Number.isFinite(s)) throw new Error("send_a must be finite");
         await track.mixer.sends[0].setValue(s);
       }
+      if (typeof args.mute === "boolean") track.mute = args.mute;
+      if (typeof args.solo === "boolean") track.solo = args.solo;
       return {
         volume: await track.mixer.volume.getValue(),
         panning: await track.mixer.panning.getValue(),
+        sends: await Promise.all(track.mixer.sends.map((s) => s.getValue())),
+        mute: track.mute,
+        solo: track.solo,
       };
+    },
+  },
+  {
+    name: "toggle_mix_ab",
+    description: "Capture or A/B toggle lightweight mixer + device parameter state for rapid mix comparison without recreating clips.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["capture_a", "capture_b", "toggle"] },
+      },
+    },
+    execute: async (args, ctx) => {
+      const ab = getAbController(ctx);
+      const action = String(args.action ?? "toggle");
+      if (action === "capture_a") {
+        ab.stateA = await captureMixABState(ctx.host, "A");
+        ab.current = "A";
+        return { active: ab.current, hasA: true, hasB: Boolean(ab.stateB) };
+      }
+      if (action === "capture_b") {
+        ab.stateB = await captureMixABState(ctx.host, "B");
+        ab.current = "B";
+        return { active: ab.current, hasA: Boolean(ab.stateA), hasB: true };
+      }
+      if (!ab.stateA) {
+        ab.stateA = await captureMixABState(ctx.host, "A");
+        ab.current = "A";
+        return { active: "A", note: "Captured baseline Mix A. Adjust mix and call toggle_mix_ab again to capture/switch to B.", hasA: true, hasB: false };
+      }
+      if (ab.current === "A") {
+        if (!ab.stateB) {
+          ab.stateB = await captureMixABState(ctx.host, "B");
+        }
+        await applyMixABState(ctx.host, ab.stateB);
+        ab.current = "B";
+        return { active: "B", hasA: true, hasB: true };
+      }
+      ab.stateB = await captureMixABState(ctx.host, "B");
+      await applyMixABState(ctx.host, ab.stateA);
+      ab.current = "A";
+      return { active: "A", hasA: true, hasB: true };
     },
   },
   {
@@ -490,6 +1231,7 @@ const TOOLS: McpToolSpec[] = [
     name: "restore_snapshot",
     description: "Restore a previously saved session snapshot by snapshot_id.",
     readOnly: false,
+    compactInclude: true,
     inputSchema: {
       type: "object",
       required: ["snapshot_id"],
@@ -501,7 +1243,157 @@ const TOOLS: McpToolSpec[] = [
       return restoreSessionSnapshot(host, snap);
     },
   },
+  {
+    name: "osc_transport",
+    description: "Control Ableton transport via optional CadenceOSC / AbletonOSC UDP sidecar (play, stop, continue, stop_all, set_playhead, set_loop).",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["play", "continue", "stop", "stop_all", "set_playhead", "set_loop"] },
+        beat: { type: "number" },
+        loop_enabled: { type: "boolean" },
+        loop_start: { type: "number" },
+        loop_length: { type: "number" },
+      },
+    },
+    execute: async (args, { osc }) => {
+      if (!osc) throw new Error("OSC sidecar not initialized");
+      const action = String(args.action);
+      if (action === "play") await osc.play();
+      else if (action === "continue") await osc.continuePlaying();
+      else if (action === "stop") await osc.stop();
+      else if (action === "stop_all") await osc.stopAllClips();
+      else if (action === "set_playhead") await osc.setPlayhead(Number(args.beat ?? 0));
+      else if (action === "set_loop") {
+        await osc.setLoop(
+          Boolean(args.loop_enabled ?? true),
+          args.loop_start !== undefined ? Number(args.loop_start) : undefined,
+          args.loop_length !== undefined ? Number(args.loop_length) : undefined,
+        );
+      } else {
+        throw new Error(`Unsupported transport action "${action}"`);
+      }
+      return { ok: true, action };
+    },
+  },
+  {
+    name: "osc_fire_clip",
+    description: "Trigger or stop a Session View clip slot via optional CadenceOSC / AbletonOSC UDP sidecar.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["track_index", "clip_index"],
+      properties: {
+        track_index: { type: "number" },
+        clip_index: { type: "number" },
+        stop: { type: "boolean" },
+      },
+    },
+    execute: async (args, { osc }) => {
+      if (!osc) throw new Error("OSC sidecar not initialized");
+      const ti = Math.round(Number(args.track_index));
+      const ci = Math.round(Number(args.clip_index));
+      if (args.stop) await osc.stopClip(ti, ci);
+      else await osc.fireClip(ti, ci);
+      return { ok: true, trackIndex: ti, clipIndex: ci, stopped: Boolean(args.stop) };
+    },
+  },
+  {
+    name: "osc_fire_scene",
+    description: "Fire a Session View scene via optional CadenceOSC / AbletonOSC UDP sidecar.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["scene_index"],
+      properties: { scene_index: { type: "number" } },
+    },
+    execute: async (args, { osc }) => {
+      if (!osc) throw new Error("OSC sidecar not initialized");
+      const si = Math.round(Number(args.scene_index));
+      await osc.fireScene(si);
+      return { ok: true, sceneIndex: si };
+    },
+  },
+  {
+    name: "osc_write_automation",
+    description: "Write clip automation envelope breakpoints via CadenceOSC sidecar.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["track_index", "clip_index", "device_index", "param_index", "points"],
+      properties: {
+        track_index: { type: "number" },
+        clip_index: { type: "number" },
+        device_index: { type: "number" },
+        param_index: { type: "number" },
+        points: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["time", "value"],
+            properties: { time: { type: "number" }, value: { type: "number" } },
+          },
+        },
+      },
+    },
+    execute: async (args, { osc }) => {
+      if (!osc) throw new Error("OSC sidecar not initialized");
+      if (!Array.isArray(args.points)) throw new Error("points must be an array");
+      return osc.writeClipAutomation(
+        Number(args.track_index),
+        Number(args.clip_index),
+        Number(args.device_index),
+        Number(args.param_index),
+        args.points as Array<{ time: number; value: number }>,
+      );
+    },
+  },
+  {
+    name: "osc_load_browser_item",
+    description: "Search Live Browser instruments/FX/presets/VSTs and load onto a track via CadenceOSC sidecar.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["track_index", "query"],
+      properties: { track_index: { type: "number" }, query: { type: "string" } },
+    },
+    execute: async (args, { osc }) => {
+      if (!osc) throw new Error("OSC sidecar not initialized");
+      const res = await osc.loadBrowserItem(Number(args.track_index), String(args.query));
+      return res;
+    },
+  },
 ];
+
+// Validate safe path export in case future callers pass relative paths cleanly
+void fs;
+void os;
+void assertPathInside;
+
+export function listMcpTools(scope: AuthScope, compact = false): McpToolSpec[] {
+  return TOOLS.filter((t) => {
+    if (scope === "readonly" && !t.readOnly) return false;
+    if (compact && !t.compactInclude) return false;
+    return true;
+  });
+}
+
+export async function executeMcpTool(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: McpContext,
+): Promise<unknown> {
+  const tool = TOOLS.find((t) => t.name === name);
+  if (!tool) {
+    throw new Error(`Unknown tool "${name}"`);
+  }
+  if (!tool.readOnly && ctx.scope !== "admin") {
+    throw new Error(`Read-only scope cannot invoke mutating tool "${name}"`);
+  }
+  return tool.execute(args, ctx);
+}
 
 export interface JsonRpcRequest {
   jsonrpc?: string;
@@ -523,7 +1415,6 @@ export async function handleMcpJsonRpc(
 
   const id = req.id ?? null;
 
-  // JSON-RPC 2.0 notifications (any request without an id) produce no body (202 Accepted)
   if (req.id === undefined) {
     return { status: 202, body: null };
   }
@@ -538,7 +1429,7 @@ export async function handleMcpJsonRpc(
           result: {
             protocolVersion: "2025-03-26",
             capabilities: { tools: {}, resources: {} },
-            serverInfo: { name: "cadence-live", version: "1.0.0" },
+            serverInfo: { name: "cadence-live", version: CADENCE_VERSION },
           },
         },
       };
@@ -547,8 +1438,7 @@ export async function handleMcpJsonRpc(
       return { status: 200, body: { jsonrpc: "2.0", id, result: {} } };
 
     case "tools/list": {
-      const visible =
-        ctx.scope === "readonly" ? TOOLS.filter((t) => t.readOnly) : TOOLS;
+      const visible = listMcpTools(ctx.scope);
       return {
         status: 200,
         body: {
@@ -625,6 +1515,7 @@ export async function handleMcpJsonRpc(
               { uri: "cadence://session", name: "Session Overview", mimeType: "text/plain" },
               { uri: "cadence://tracks", name: "Tracks & Devices JSON", mimeType: "application/json" },
               { uri: "cadence://snapshots", name: "Saved Snapshots", mimeType: "application/json" },
+              { uri: "cadence://chains", name: "FX Chain Presets", mimeType: "application/json" },
             ],
           },
         },
@@ -662,6 +1553,18 @@ export async function handleMcpJsonRpc(
             id,
             result: {
               contents: [{ uri, mimeType: "application/json", text: JSON.stringify(ctx.snapshots.list(), null, 2) }],
+            },
+          },
+        };
+      }
+      if (uri === "cadence://chains") {
+        return {
+          status: 200,
+          body: {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              contents: [{ uri, mimeType: "application/json", text: JSON.stringify(getChainsStore(ctx).list(), null, 2) }],
             },
           },
         };

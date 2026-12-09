@@ -1,0 +1,225 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import test from "node:test";
+import { CadenceSessionAgent } from "../../src/agent/session-agent.js";
+import { CadenceBridgeServer } from "../../src/bridge/server.js";
+import { FxChainStore } from "../../src/core/chains/store.js";
+import { createDefaultConfig } from "../../src/core/config.js";
+import { initProducerProfile, loadProducerProfile, saveProducerProfile } from "../../src/core/memory/producer-profile.js";
+import { SkillRegistry } from "../../src/core/skills/registry.js";
+import { SnapshotStore } from "../../src/core/snapshots/store.js";
+import { createDemoLiveHost } from "../../src/live/adapter.js";
+import type { ChatCompletionRequest, ChatCompletionResponse, LLMProvider } from "../../src/providers/types.js";
+
+test("v2 Studio Agent detects manual Live edits, enforces Plan vs Execute, and diffs cleanly", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-agent-"));
+  const host = createDemoLiveHost(tmp);
+  const snapshots = new SnapshotStore(tmp);
+  const skills = new SkillRegistry(tmp);
+  const chains = new FxChainStore(tmp);
+  initProducerProfile(tmp);
+  saveProducerProfile(tmp, "# PRODUCER.md\n- Favorite tempo: 124 BPM Deep House\n");
+
+  const prof = loadProducerProfile(tmp);
+  assert.equal(prof.hasProfile, true);
+  assert.match(prof.content, /124 BPM Deep House/);
+
+  let callCount = 0;
+  let capturedUserPrompts: string[] = [];
+  const mockProvider: LLMProvider = {
+    id: "mock",
+    model: "mock-studio",
+    async complete(req: ChatCompletionRequest): Promise<ChatCompletionResponse> {
+      callCount++;
+      const lastUser = [...req.messages].reverse().find((m) => m.role === "user");
+      if (lastUser?.content) capturedUserPrompts.push(lastUser.content);
+
+      const hasCreateTrackTool = (req.tools ?? []).some((t) => t.function.name === "create_midi_track");
+      // First call in plan mode: tools should NOT include create_midi_track
+      if (!hasCreateTrackTool) {
+        return {
+          message: { content: "Plan: inspect tracks, then add an Acid Bass track." },
+          usage: { inputTokens: 10, outputTokens: 12, totalTokens: 22 },
+        };
+      }
+
+      // Execute mode step 1: create MIDI track
+      if (req.messages.every((m) => m.role !== "tool")) {
+        return {
+          message: {
+            content: null,
+            tool_calls: [
+              {
+                id: `tc_${callCount}`,
+                type: "function",
+                function: {
+                  name: "create_midi_track",
+                  arguments: JSON.stringify({ name: "Acid Bass", instrument: "Drift" }),
+                },
+              },
+            ],
+          },
+          usage: { inputTokens: 20, outputTokens: 15, totalTokens: 35 },
+        };
+      }
+
+      return {
+        message: { content: "Created Acid Bass track with Drift." },
+        usage: { inputTokens: 15, outputTokens: 10, totalTokens: 25 },
+      };
+    },
+  };
+
+  const agent = new CadenceSessionAgent({
+    host,
+    snapshots,
+    skills,
+    chains,
+    storageDir: tmp,
+    getConfig: () => createDefaultConfig(),
+    providerOverride: mockProvider,
+  });
+
+  // 1. Plan mode must NOT mutate Live
+  const tracksBefore = host.song.tracks.length;
+  const planRes = await agent.runTurn({ prompt: "Plan adding a bass track", mode: "plan" });
+  assert.equal(planRes.mode, "plan");
+  assert.equal(planRes.snapshotId, null);
+  assert.equal(host.song.tracks.length, tracksBefore);
+
+  // 2. Execute mode creates track + captures snapshot + emits diff
+  const execRes = await agent.runTurn({ prompt: "Add an Acid Bass track with Drift", mode: "execute" });
+  assert.equal(execRes.mode, "execute");
+  assert.ok(execRes.snapshotId);
+  assert.equal(host.song.tracks.length, tracksBefore + 1);
+  assert.equal(execRes.diff.hasChanges, true);
+  assert.match(execRes.diffSummary, /Acid Bass/);
+
+  // 3. Producer manually edits tempo inside Ableton Live between turns -> detected automatically!
+  host.song.tempo = 131;
+  const followUp = await agent.runTurn({ prompt: "What changed?", mode: "plan" });
+  assert.ok(followUp.manualEditsDetected);
+  assert.match(followUp.manualEditsDetected, /131/);
+  assert.ok(capturedUserPrompts.some((p) => p.includes("PRODUCER MANUAL EDITS IN LIVE SINCE LAST TURN")));
+
+  // 4. FX Chain apply & save round-trip
+  const leadTrack = host.song.tracks[host.song.tracks.length - 1]!;
+  const drumBus = chains.get("drum-bus-glue");
+  assert.ok(drumBus);
+  const applied = await chains.applyChainToTrack(leadTrack, drumBus);
+  assert.ok(applied.insertedDevices.includes("Glue Compressor"));
+  const savedCustom = await chains.captureTrackChain(leadTrack, "my-acid-chain", "Acid Chain");
+  assert.equal(chains.list().some((c) => c.slug === savedCustom.slug), true);
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("v2 Web Studio, REST chat/diff/AB/MIDI routes, and built cadence CLI v2 commands work end-to-end", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-studio-"));
+  const host = createDemoLiveHost(tmp);
+  const snapshots = new SnapshotStore(tmp);
+  const cfg = {
+    ...createDefaultConfig(),
+    bridgeEnabled: true,
+    bridgeHost: "127.0.0.1",
+    bridgePort: 0,
+  };
+
+  const mockProvider: LLMProvider = {
+    id: "mock",
+    model: "mock-web",
+    async complete(): Promise<ChatCompletionResponse> {
+      return {
+        message: { content: "Mock Studio reply: session looks tight." },
+        usage: { inputTokens: 8, outputTokens: 8, totalTokens: 16 },
+      };
+    },
+  };
+
+  const srv = new CadenceBridgeServer(host, snapshots, cfg, {
+    storageDir: tmp,
+    providerOverride: mockProvider,
+  });
+
+  try {
+    const { url } = await srv.start();
+
+    // 1. Web Studio HTML served cleanly WITHOUT leaking secrets/tokens
+    const studioRes = await fetch(`${url}/studio`);
+    assert.equal(studioRes.status, 200);
+    const html = await studioRes.text();
+    assert.match(html, /Cadence Web Studio/);
+    assert.equal(html.includes(cfg.bridgeAdminToken), false);
+    assert.equal(html.includes(cfg.bridgeReadOnlyToken), false);
+
+    // 2. Read-only token can read Studio endpoints and run Plan chat, but is blocked from Execute & A/B
+    const roChatDeny = await fetch(`${url}/api/v1/chat`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.bridgeReadOnlyToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "Delete stuff", mode: "execute" }),
+    });
+    assert.equal(roChatDeny.status, 403);
+
+    const adminChat = await fetch(`${url}/api/v1/chat`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: "web1", prompt: "Review session", mode: "plan" }),
+    });
+    assert.equal(adminChat.status, 200);
+    const chatData = (await adminChat.json()) as { reply: string; mode: string };
+    assert.match(chatData.reply, /Mock Studio reply/);
+
+    // 3. Mix A/B capture & toggle + Format 1 session MIDI download
+    const ab1 = await fetch(`${url}/api/v1/ab`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "toggle" }),
+    });
+    assert.equal(ab1.status, 200);
+    const abJson = (await ab1.json()) as { active: string };
+    assert.equal(abJson.active, "A");
+
+    const midRes = await fetch(`${url}/api/v1/midi/export-session`, {
+      headers: { Authorization: `Bearer ${cfg.bridgeReadOnlyToken}` },
+    });
+    assert.equal(midRes.status, 200);
+    const midBytes = Buffer.from(await midRes.arrayBuffer());
+    assert.equal(midBytes.toString("ascii", 0, 4), "MThd");
+
+    // 4. Built dist/cli.mjs v2 commands: producer init, chain list, audio analyze, chat --demo --once /inspect
+    const cliPath = path.resolve("dist/cli.mjs");
+    const prodOut = execFileSync(process.execPath, [cliPath, "--storage-dir", tmp, "producer", "init", "--json"], {
+      encoding: "utf8",
+    });
+    assert.equal((JSON.parse(prodOut) as { created: boolean }).created, true);
+
+    const chatOnce = execFileSync(
+      process.execPath,
+      [cliPath, "--storage-dir", tmp, "chat", "--demo", "--once", "/inspect", "--json"],
+      { encoding: "utf8" },
+    );
+    const chatParsed = JSON.parse(chatOnce) as { simulated: boolean; overview: string };
+    assert.equal(chatParsed.simulated, true);
+    assert.match(chatParsed.overview, /Tempo:/);
+
+    const chainOut = execFileSync(process.execPath, [cliPath, "--storage-dir", tmp, "chain", "list", "--json"], {
+      encoding: "utf8",
+    });
+    assert.ok((JSON.parse(chainOut) as { chains: unknown[] }).chains.length >= 4);
+
+    // Export MIDI pack offline via CLI --demo
+    const packDir = path.join(tmp, "midipack");
+    const packOut = execFileSync(
+      process.execPath,
+      [cliPath, "--storage-dir", tmp, "midi", "export-pack", packDir, "--demo", "--json"],
+      { encoding: "utf8" },
+    );
+    assert.ok((JSON.parse(packOut) as { files: string[] }).files.some((f) => f.endsWith("session_full.mid")));
+  } finally {
+    await srv.stop();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

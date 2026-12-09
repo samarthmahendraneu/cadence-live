@@ -1,21 +1,22 @@
-# Cadence (`cadence-live`)
+# Cadence v2.0 (`cadence-live`)
 
-> **The AI Production Studio, Pure-TypeScript Audio DSP Mix Doctor, and Loopback MCP (`2025-03-26`) / REST Bridge for Ableton Live 12.**
+> **"Claude Code / Antigravity for Ableton Live 12"** — Persistent Multi-Turn Studio Agent, `cadence chat` Terminal TUI, Side-by-Side Web Studio, Pure-TS Broadcast Stereo DSP, Symbolic Music Critic, and Loopback MCP (`2025-03-26`) + Optional `CadenceOSC` Sidecar.
 
-Built natively on the **Ableton Extensions SDK (`1.0.0-beta.0`)** — **no Max for Live devices, no legacy MIDI Remote Scripts, and zero Python daemon setup.** Drop `Cadence-1.0.0.ablx` into Ableton Live 12 Suite (or connect Claude Desktop, Cursor, Claude Code, or local Ollama via the built-in MCP/REST bridge and `cadence` CLI).
+Built natively on the **Ableton Extensions SDK (`1.0.0-beta.0`)** — **no mandatory external daemons or paid APIs required.** Drop `Cadence-2.0.0.ablx` into Ableton Live 12 Suite, open the **Side-by-Side Web Studio** (`http://127.0.0.1:38421/studio`) alongside Live without blocking playback, or run **`cadence chat`** from your terminal — and optionally enable the bundled `CadenceOSC` Python Remote Script to unlock transport play/stop, clip/scene launching, automation envelopes, and Live Browser loading.
 
 ---
 
-## Why Cadence?
+## What Changed in v2.0 (Driven by 20-Producer Deep Simulation)
 
-- **Multi-Provider & Local-First:** Works with **OpenAI**, **Anthropic Claude**, **Google Gemini**, **OpenRouter**, **Ollama** (100% local/offline), and any OpenAI-compatible server — configurable directly inside Live's **Settings UI** or via `cadence config`.
-- **Native In-DAW Superpowers (Full Live 12 SDK Coverage):**
-  - **Multi-Track Song Starter:** Creates new MIDI tracks (`song.createMidiTrack`), inserts native Live instruments (`Drift`, `Wavetable`, `Electric`, `Operator`, `Drum Rack`), sets tempo, writes coordinated parts, and places labeled **Cue Points**.
-  - **3-Take Comping Variations:** Generates 3 distinct takes onto native Ableton **Take Lanes** (`createTakeLane`) for instant auditioning and comping.
-  - **Real Audio "Ears" & Mix Doctor:** Renders pre-FX audio (`renderPreFxAudio`) and analyzes real **RMS dBFS, Peak dBFS, Crest Factor, Clipping, 3-Band Spectral Balance, and Beat-Aligned Transients** in pure TypeScript — then tunes track Volumes, Panning, Sends, Return buses, and Main chain with a **Preview Diff modal**.
-  - **Polyphonic & Multi-Meter MIDI Engine:** Preserves chords (no staccato chopping), supports 3/4, 6/8, 5/4, 7/8 time signatures, reads custom **DrumRack** sample names dynamically, and snaps melodies to Live's **Scale Mode**.
-  - **Time-Machine Snapshots & `.mid` Export:** Automatically saves SHA-256 verified atomic snapshots before edits with 1-click rollback, plus Standard MIDI File (`.mid`) export/import.
-- **Built-in Loopback MCP (`2025-03-26`) + REST API + `cadence` CLI:** Opt-in `127.0.0.1` server with Bearer auth (`admin` and `readonly` guest tokens), Host/Origin CSRF guards, rate limiting, and a `mcp-stdio` proxy.
+To push Cadence as close as technically possible to an autonomous **Claude Code / Antigravity workflow for music**, we simulated structured interviews across 20 producer/engineer personas (Electronic/Club, Boom-Bap/Trap/Reggaeton, Pop/R&B Songwriters, Mix/Mastering/Live Engineers, and Local/CLI/AbletonOSC Power Users) and eliminated the core bottlenecks:
+
+- **Persistent Non-Blocking Studio (`cadence chat` + `/studio` Web App):** Move beyond one-shot modal popups. Run `cadence chat` in your terminal or keep `http://127.0.0.1:38421/studio` docked side-by-side with Ableton Live (both token-gated; `readonly` guest tokens allow read-only Q&A, DSP reports, and `.mid` downloads while blocking writes).
+- **Live Session Diff Engine & Plan Mode:** Between every chat turn, Cadence diffs Live's tracks, mixers, devices, clips, and cue points—so **manual edits you make inside Ableton Live** are automatically surfaced to the agent, and `/plan` vs `/execute` separates read-only planning from snapshotted execution.
+- **`PRODUCER.md` Taste Memory & Portable FX Chains:** Store `~/.cadence/PRODUCER.md` (scales, preferred synths, swing feel, headroom targets) injected into every turn, plus save/apply reusable FX Rack chains (`vocal-clarity`, `drum-bus-glue`, `sub-bass-carve`, `melodic-space`, or custom chains).
+- **Broadcast Stereo DSP, Harmony Extraction & Transient WAV Slicer:** Pure-TS ITU-R BS.1770 K-weighted **LUFS**, **4x Catmull-Rom True Peak (`dBTP`)**, **L/R & Mid/Side**, **stereo phase & `<120 Hz` sub-bass correlation**, **6-band spectral energy**, **Goertzel chromagram key/bar-chord detection**, **cross-track masking**, **reference WAV matching**, and **click-free transient WAV slicing** (`slice_audio_clip` -> Drum Rack or chopped Audio clips).
+- **Expressive Musicality & Symbolic Music Critic:** Live 12 per-note `probability`, `velocityDeviation`, and `releaseVelocity`; **MPC swing (`50–75%`)**, per-role Dilla `push_pull_ms` timing offsets, multi-bar polymetric `cycle_bars`, **subtractive `variation_bars` (`mute_roles` / `mode: replace`)**, legato `slideMode` 808 glides, `allowBorrowedChords`, and a deterministic **Symbolic Music Critic** (`critique_midi_clip`).
+- **Complete Session View, SMF Format 1 & Mix A/B:** Full `clipSlots`/`scenes` MCP tools and snapshot restore, multi-track **SMF Format 1** `.mid` import/export (preserving cue markers `FF 06` and CCs), `cadence midi export-pack`, and instant **Mixer + FX A/B toggle**.
+- **Optional Zero-Dep UDP OSC Sidecar (`CadenceOSC`):** Pure-Node OSC 1.0 UDP client (`127.0.0.1:11000/11001`) + bundled `sidecar/CadenceOSC` Live 12 Control Surface (`cadence sidecar install`) unlocking real transport play/stop/loop/playhead, clip/scene launching, clip automation breakpoints, and Live Browser preset/VST search.
 
 ---
 
@@ -23,28 +24,37 @@ Built natively on the **Ableton Extensions SDK (`1.0.0-beta.0`)** — **no Max f
 
 ```mermaid
 flowchart LR
-  User["Producer in Ableton Live 12"] -->|Right-Click Context Menus| UI["WebView Studio Modals<br/>(Prompt / Settings / Preview / Snapshots)"]
-  ExtClients["Claude Desktop / Cursor / curl / Scripts"] -->|Streamable HTTP MCP 2025-03-26 / REST / stdio| Bridge["Loopback Bridge (127.0.0.1)<br/>Bearer Auth · Read-Only Scope · CSRF"]
-  UI --> Core["Cadence Core Engine<br/>(Polyphonic MIDI · Drum Pads · WAV DSP · .mid · Snapshots)"]
-  Bridge --> Core
-  Core -->|Model-Agnostic HTTP| Providers["OpenAI · Anthropic · Gemini · OpenRouter · Ollama"]
-  Core --> Adapter["LiveHost Adapter<br/>(RealLiveHost / InMemoryLiveHost)"]
-  Adapter -->|withinTransaction & SDK 1.0.0| Ableton["Ableton Live 12 Object Model"]
+  User["Producer in Ableton Live 12"] -->|Context Menus| Modals["In-DAW Modals & Studio Launcher"]
+  TUI["cadence chat TUI / CLI"] -->|Loopback HTTP /mcp & /api/v1| Bridge["Loopback Bridge (127.0.0.1:38421)<br/>Bearer Auth · Read-Only Scope · CSRF"]
+  Web["Side-by-Side Web Studio (/studio)"] -->|Token in sessionStorage| Bridge
+  MCP["Claude Desktop / Cursor / Claude Code"] -->|Streamable HTTP MCP 2025-03-26 / stdio| Bridge
+  Bridge --> Agent["CadenceSessionAgent<br/>(Plan/Execute · Live Diff · PRODUCER.md · Compact)"]
+  Agent --> Core["Cadence Core Engine<br/>(LUFS/Harmony DSP · Slicer · Critic · SMF Fmt 1 · Chains · Snapshots)"]
+  Core -->|Model-Agnostic HTTP + Local Lock| Providers["OpenAI · Anthropic · Gemini · OpenRouter · Ollama"]
+  Core --> Adapter["LiveHost Adapter (SDK 1.0.0)"]
+  Core -.->|Optional Opt-In UDP 11000/11001| OSC["CadenceOSC / AbletonOSC Sidecar<br/>(Transport · Fire · Automation · Browser)"]
 ```
 
 ---
 
 ## 60-Second Quickstart
 
-### Option A: Install `.ablx` Inside Ableton Live 12 Suite
+### Option A: Ableton Live 12 Suite + Persistent Side-by-Side Web Studio
 
-1. Download **`Cadence-1.0.0.ablx`** from Releases (or build locally with `npm install && npm run package`).
-2. Open **Ableton Live 12 Suite** → **Settings / Preferences → Extensions** and drag-and-drop `Cadence-1.0.0.ablx`.
-3. Right-click any **Track** or **Scene** → **Cadence: Settings & MCP Bridge**.
-4. Choose your provider (e.g. OpenAI, Anthropic, Gemini, or local Ollama), paste your API key (not needed for Ollama), and click **Save & Test**.
-5. Right-click any **MIDI Track**, **MIDI Clip**, **Audio Track**, **Simpler**, **Drum Rack**, **Scene**, or **Selection** to start creating!
+1. Download **`Cadence-2.0.0.ablx`** from Releases (or build locally with `npm install && npm run package`).
+2. Drag-and-drop `Cadence-2.0.0.ablx` into **Ableton Live 12 Suite → Settings / Preferences → Extensions**.
+3. Right-click any **Track** or **Scene** → **Cadence: Settings & MCP Bridge**:
+   - Configure your provider (OpenAI, Anthropic, Gemini, OpenRouter, or local Ollama — enable `Local Compact` for offline-locked Ollama setups).
+   - Enable **Loopback MCP / REST Bridge** (`127.0.0.1:38421`).
+4. Right-click any Track/Scene → **Cadence: Open Side-by-Side Web Studio** and open `http://127.0.0.1:38421/studio` in your browser next to Live (or connect `cadence chat` in your terminal!).
+5. *(Optional)* Unlock Transport Play/Stop, Clip/Scene Fire, Automation & Browser Load:
+   ```bash
+   cadence sidecar install
+   cadence config set --osc-enabled true
+   ```
+   Then select **`CadenceOSC`** under **Live Settings → Link, Tempo & MIDI → Control Surface**.
 
-### Option B: Developer Mode & Companion CLI
+### Option B: CLI, TUI & Offline Demo Mode
 
 Requires **Node.js 22+** (tested on Node v24.10.0).
 
@@ -54,14 +64,23 @@ cd AI-Copilot-Extension-Ableton
 npm install
 npm run build
 
-# Check environment, config & Ableton paths
+# Check environment, config, OSC sidecar status & Ableton paths
 node dist/cli.mjs doctor
 
-# Start the demo/offline Loopback MCP + REST bridge for external client testing
+# Launch interactive Claude Code-style terminal chat (or pass --demo for offline testing)
+node dist/cli.mjs chat --demo
+
+# Initialize personal studio memory (~/.cadence/PRODUCER.md)
+node dist/cli.mjs producer init
+
+# Analyze any WAV file (LUFS, True Peak, Phase Correlation, Key/Chords, Masking) & slice transients
+node dist/cli.mjs audio analyze stem.wav --ref master_ref.wav --bpm 124 --slice-out ./slices
+
+# Start the offline/demo Loopback MCP + REST + Web Studio server
 node dist/cli.mjs bridge start --demo
 ```
 
-See tested integration guides under `docs/recipes/`:
+See tested integration recipes under `docs/recipes/`:
 - [Claude Desktop + MCP (`2025-03-26`)](docs/recipes/claude-desktop.md)
 - [Cursor & Claude Code (Admin & Read-Only Guest)](docs/recipes/cursor-and-claude-code.md)
 - [Private Local LLMs with Ollama](docs/recipes/ollama-local-llm.md)
@@ -69,48 +88,26 @@ See tested integration guides under `docs/recipes/`:
 
 ---
 
-## Capabilities Matrix
+## Verified Benchmarks, Tests & Chaos Testing
 
-| Scope in Ableton Live | Context Menu Action | What It Does |
-|---|---|---|
-| **MIDI Clip** | `Cadence: Edit this clip` | Rewrites notes/grooves preserving chords, scale & sibling tracks |
-| **MIDI Clip** | `Cadence: Generate 3 Take variations` | Creates 3 distinct variations on native Ableton **Take Lanes** |
-| **MIDI Clip** | `Cadence: Export clip (.mid)` | Exports polyphonic Standard MIDI File (`.mid`) with tempo & meter |
-| **MIDI Track** | `Cadence: Generate clip` | Agentically loads Drum Rack kit / instrument, writes MIDI & FX |
-| **MIDI Track** | `Cadence: Design sound (full chain)` | Reads, inserts, duplicates, deletes & tunes full instrument + FX chain |
-| **Audio Track / Clip** | `Cadence: Analyze Audio (DSP & Transients)` | Renders pre-FX WAV & reports RMS, peak, clipping, 3-band EQ & onsets |
-| **Audio Track** | `Cadence: Design FX chain` | Inserts & configures native Live audio FX (`EQ Eight`, `Compressor`, etc.) |
-| **Simpler / Drum Rack** | `Cadence: Design sound` | Shapes single-device sound parameters within clamped `[min, max]` |
-| **Scene** | `Cadence: Build multi-track song starter` | Creates new MIDI tracks, instruments, coordinated clips & Cue Points |
-| **Scene** | `Cadence: Mix & Gain-Stage Doctor` | Reads mixers + Return/Main + WAV DSP, previews & applies mix balance |
-| **Scene** | `Cadence: Build arrangement + Cue Points` | Composes full sections, writes clips & places real Live Cue Points |
-| **Scene** | `Cadence: Rearrange clips` | Handle-ID safe clip moves with preview diff & automatic rollback |
-| **Scene** | `Cadence: Snapshots / Time-Machine` | Browse & restore SHA-256 verified pre-edit session snapshots |
-| **Track / Scene** | `Cadence: Settings & MCP Bridge` | Configure LLM provider, web fetch policy, loopback MCP & tokens |
-| **Arrangement / Slots** | `Cadence: Fill selection` / `Fill selected slots` | Multi-track fill (or DSP analysis on audio-only selection) |
+Measured locally on Apple Silicon macOS (Node v24.10.0) running `npm test` and `bash scripts/bench_and_chaos.sh`:
 
----
-
-## Verified Benchmarks & Chaos Testing
-
-Measured locally on Apple Silicon macOS (Node v24.10.0) by running `bash scripts/bench_and_chaos.sh`:
-
-| Benchmark / Chaos Check | Measured Result |
+| Verification Suite / Benchmark | Measured Result |
 |---|---|
-| **Polyphonic MIDI Validator (10,000 notes)** | **13.04 ms** (`766,805 notes/sec`) |
-| **Pure-TS WAV DSP Analyzer (5s 48kHz stereo PCM, 938 KB)** | **9.25 ms** (`99.0 MB/sec`) |
-| **Loopback MCP `tools/call` (100 reqs)** | **p50 = 0.21 ms · p95 = 0.57 ms · p99 = 6.46 ms** (`3,142 req/sec`) |
-| **Abrupt socket drop + 429 burst protection** | `PASS` |
-| **Bridge `SIGKILL` restart & atomic snapshot integrity** | `PASS` |
-| **Corrupt `config.json` & tampered snapshot quarantine** | `PASS` |
-| **Malformed LLM JSON tool-call self-healing** | `PASS` |
+| **Automated Test Suite (`npm test`)** | **43 / 43 passing** (`0` failed, `0` skipped — unit, DSP, SMF, OSC UDP, Web Studio, CLI & regression suites) |
+| **Polyphonic MIDI Validator (10,000 notes)** | **14.07 ms** (`710,934 notes/sec`) |
+| **Broadcast Stereo DSP + Key/Chords (5s 48kHz, 938 KB)** | **60.98 ms** (`15.0 MB/sec`) |
+| **Symbolic Music Critic (1,000 clip evaluations)** | **10.97 ms** (`91,151 clips/sec`) |
+| **Binary OSC 1.0 Codec (10,000 round-trips)** | **20.49 ms** (`487,952 msgs/sec`) |
+| **Loopback MCP `tools/call` (100 reqs)** | **p50 = 0.22 ms · p95 = 0.63 ms · p99 = 13.72 ms** (`2,454 req/sec`) |
+| **Chaos Checks (Socket drop + 429 burst, `SIGKILL` recovery, corrupt config/snapshot quarantine, malformed tool self-heal)** | **4 / 4 PASS** |
 
 ---
 
 ## Security & Honest Caveats
 
-- **Security Model (`SECURITY.md`):** Web fetching (`allowWebFetch`) and the loopback bridge (`bridgeEnabled`) are **disabled by default (fail-closed)**. `safeFetchText` blocks private/reserved IPv4 & IPv6 targets (including `localhost`, RFC1918, link-local metadata `169.254.169.254`, IPv4-mapped IPv6, NAT64, 6to4, and Teredo) and pins DNS-resolved IPs to stop rebinding. Bridge endpoints bind `127.0.0.1`, require constant-time Bearer tokens (`admin` vs `readonly`), validate `Host`/`Origin` headers, and redact secrets from logs and error dialogs.
-- **SDK Maturity Caveat:** Built on Ableton's **Extensions SDK `1.0.0-beta.0`**, which requires Ableton Live 12 Suite (12.4.5+ beta / Extensions-enabled builds). Native built-in Live devices can be inserted and controlled; third-party VST/AU plugins cannot be instantiated directly by the SDK. All automated CI tests run against `InMemoryLiveHost`, real `curl`, and real `mcp-stdio` subprocesses; live DAW UI validation requires a running Ableton Live 12 Suite Extension Host.
+- **Fail-Closed Security (`SECURITY.md`):** Web fetch (`allowWebFetch`), Loopback Bridge (`bridgeEnabled`), and UDP OSC (`oscEnabled`) are **disabled by default**. `localCompact` blocks any non-loopback LLM endpoint. `/studio` serves static HTML with zero embedded secrets; Bearer tokens (`cad_adm_*` vs `cad_ro_*`) stay in `sessionStorage` only and never appear in HTML or logs.
+- **SDK Boundary & Sidecar Caveat:** Ableton's Extensions SDK (`1.0.0-beta.0`) does not natively expose transport play/stop, automation envelopes, Browser `.adv`/VST loading, or post-FX Master bus capture (`renderPreFxAudio` renders track pre-FX only). Cadence exposes these capabilities **honestly**—via pre-FX audio telemetry natively and via the opt-in `CadenceOSC` / AbletonOSC UDP sidecar when installed and enabled.
 
 ---
 
@@ -118,10 +115,10 @@ Measured locally on Apple Silicon macOS (Node v24.10.0) by running `bash scripts
 
 ```bash
 npm run typecheck          # Strict TypeScript check across src/, tests/, scripts/
-npm run lint               # Version sync & source hygiene checks
-npm test                   # Unit, integration, regression & external client tests
+npm run lint               # Version sync (2.0.0) & source hygiene checks
+npm test                   # 43 unit, integration, OSC UDP, Web Studio, CLI & regression tests
 npm run build              # Bundle dist/extension.cjs (CJS) + dist/cli.mjs (ESM)
-npm run package            # Build production Cadence-1.0.0.ablx archive
+npm run package            # Build production Cadence-2.0.0.ablx archive
 bash scripts/bench_and_chaos.sh
 ```
 
@@ -130,4 +127,4 @@ bash scripts/bench_and_chaos.sh
 ## Attribution & License
 
 - **License:** [MIT](LICENSE) — Copyright (c) 2026 Samarth Mahendra.
-- **AI-Assisted Development Disclosure:** The Cadence v1.0 modular architecture, pure-TypeScript DSP/MIDI engines, MCP/REST bridge, test suites, and documentation were developed with AI coding assistance and verified via automated TypeScript checks, unit/integration/external-client tests, security audits, and benchmark/chaos suites.
+- **AI-Assisted Development Disclosure:** Cadence v1.0 and v2.0 architecture, DSP/MIDI engines, `cadence chat` TUI, Side-by-Side Web Studio, `CadenceOSC` sidecar, test suites, and documentation were developed with AI coding assistance and verified via automated TypeScript checks, 43 passing tests, real external clients, and benchmark/chaos suites.

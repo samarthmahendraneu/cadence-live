@@ -213,7 +213,7 @@ test("P1 regression: built dist/cli.mjs handles preceding flags, rejects bad con
     encoding: "utf8",
   });
   const parsedStatus = JSON.parse(statusOut) as { version: string };
-  assert.equal(parsedStatus.version, "1.0.0");
+  assert.equal(parsedStatus.version, "2.0.0");
 
   // Rejects invalid provider and returns clean JSON error when --json is passed
   let failed = false;

@@ -32,6 +32,11 @@ export interface MixerSnapshot {
   sends: number[];
 }
 
+export interface SessionSlotSnapshot {
+  slotIndex: number;
+  clip: ClipStateSnapshot | null;
+}
+
 export interface TrackStateSnapshot {
   handleId: string;
   group?: "regular" | "return" | "main";
@@ -42,6 +47,7 @@ export interface TrackStateSnapshot {
   arm: boolean;
   mixer?: MixerSnapshot;
   arrangementClips: ClipStateSnapshot[];
+  clipSlots?: SessionSlotSnapshot[];
   devices: DeviceSnapshot[];
 }
 

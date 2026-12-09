@@ -1,12 +1,26 @@
+import * as path from "node:path";
+import { CadenceSessionAgent, type AgentMode } from "../agent/session-agent.js";
+import {
+  captureLightState,
+  diffSessionStates,
+  formatSessionDiff,
+  snapshotToLightState,
+} from "../agent/session-diff.js";
 import { analyzeWavFile } from "../core/audio/wav-analyzer.js";
+import { FxChainStore } from "../core/chains/store.js";
+import type { CadenceConfig } from "../core/config.js";
+import { loadProducerProfile, saveProducerProfile } from "../core/memory/producer-profile.js";
 import { encodeMidiFile } from "../core/midi/smf.js";
 import { clipColorForTrack, type MidiNote } from "../core/music/theory.js";
 import { runMelodyValidators } from "../core/music/validators.js";
+import { SkillRegistry } from "../core/skills/registry.js";
 import type { SnapshotStore } from "../core/snapshots/store.js";
 import type { LiveAudioClip, LiveHost, LiveMidiClip } from "../live/adapter.js";
 import { buildSessionContext, getSongTimeSignature, isDrumTrack } from "../live/context-builder.js";
 import { captureSessionSnapshot, restoreSessionSnapshot } from "../live/mutations.js";
-import type { AuthScope } from "./mcp-handler.js";
+import type { LLMProvider } from "../providers/types.js";
+import type { AbletonOscSidecar } from "../sidecar/osc-client.js";
+import { executeMcpTool, type AuthScope, type MixABController } from "./mcp-handler.js";
 
 export interface RestResponse {
   status: number;
@@ -17,13 +31,26 @@ export interface RestResponse {
 export async function handleRestRequest(opts: {
   method: string;
   pathname: string;
+  searchParams?: URLSearchParams;
   body: Record<string, unknown>;
   host: LiveHost;
   snapshots: SnapshotStore;
   scope: AuthScope;
+  config?: CadenceConfig;
+  getConfig?: () => CadenceConfig;
+  storageDir?: string;
+  chains?: FxChainStore;
+  skills?: SkillRegistry;
+  osc?: AbletonOscSidecar;
+  agents?: Map<string, CadenceSessionAgent>;
+  abState?: MixABController;
+  providerOverride?: LLMProvider;
 }): Promise<RestResponse> {
   const { method, pathname, body, host, snapshots, scope } = opts;
   const song = host.song;
+  const storageDir = opts.storageDir ?? path.dirname(snapshots.snapshotsDir);
+  const chains = opts.chains ?? new FxChainStore(storageDir);
+  const skills = opts.skills ?? new SkillRegistry(storageDir);
 
   const requireAdmin = (): RestResponse | null => {
     if (scope !== "admin") {
@@ -68,6 +95,7 @@ export async function handleRestRequest(opts: {
             startTime: c.startTime,
             duration: c.duration,
           })),
+          sessionClipCount: t.clipSlots.filter((s) => s.clip !== null).length,
         })),
       },
     };
@@ -132,6 +160,8 @@ export async function handleRestRequest(opts: {
               scaleIntervals: song.scaleIntervals,
               timeSignature: getSongTimeSignature(song),
               clipDuration: duration,
+              slideMode: Boolean(body.slideMode),
+              allowBorrowedChords: Boolean(body.allowBorrowedChords),
             }).notes;
 
       const clip = await track.createMidiClip(startTime, duration);
@@ -140,6 +170,11 @@ export async function handleRestRequest(opts: {
       clip.color = clipColorForTrack(track.name, drum);
       return { status: 201, body: { handleId: clip.handleId, name: clip.name, noteCount: clip.notes.length } };
     }
+  }
+
+  if (method === "GET" && pathname === "/api/v1/audio/batch") {
+    const result = await executeMcpTool("batch_analyze_audio", {}, { host, snapshots, scope, storageDir, chains });
+    return { status: 200, body: result };
   }
 
   const audioMatch = pathname.match(/^\/api\/v1\/tracks\/([^/]+)\/audio-analysis$/);
@@ -168,6 +203,8 @@ export async function handleRestRequest(opts: {
         handleId: t.handleId,
         name: t.name,
         kind: t.kind,
+        mute: t.mute,
+        solo: t.solo,
         volume: await t.mixer.volume.getValue(),
         panning: await t.mixer.panning.getValue(),
         sends: await Promise.all(t.mixer.sends.map((s) => s.getValue())),
@@ -194,17 +231,28 @@ export async function handleRestRequest(opts: {
       if (!Number.isFinite(p)) return { status: 400, body: { error: "panning must be finite" } };
       await track.mixer.panning.setValue(p);
     }
-    if (body.sendA !== undefined && track.mixer.sends[0]) {
+    if (Array.isArray(body.sends)) {
+      for (let i = 0; i < Math.min(track.mixer.sends.length, body.sends.length); i++) {
+        const val = Number(body.sends[i]);
+        if (!Number.isFinite(val)) return { status: 400, body: { error: "send level must be finite" } };
+        await track.mixer.sends[i]!.setValue(val);
+      }
+    } else if (body.sendA !== undefined && track.mixer.sends[0]) {
       const s = Number(body.sendA);
       if (!Number.isFinite(s)) return { status: 400, body: { error: "sendA must be finite" } };
       await track.mixer.sends[0].setValue(s);
     }
+    if (typeof body.mute === "boolean") track.mute = body.mute;
+    if (typeof body.solo === "boolean") track.solo = body.solo;
     return {
       status: 200,
       body: {
         handleId: track.handleId,
         volume: await track.mixer.volume.getValue(),
         panning: await track.mixer.panning.getValue(),
+        sends: await Promise.all(track.mixer.sends.map((s) => s.getValue())),
+        mute: track.mute,
+        solo: track.solo,
       },
     };
   }
@@ -241,6 +289,119 @@ export async function handleRestRequest(opts: {
     return { status: 200, body: result };
   }
 
+  if (method === "GET" && pathname === "/api/v1/diff") {
+    const fromId = opts.searchParams?.get("from") || snapshots.list()[0]?.id;
+    if (!fromId) {
+      return { status: 200, body: { hasChanges: false, formatted: "No snapshots available to diff against." } };
+    }
+    const snap = snapshots.get(fromId);
+    if (!snap) return { status: 404, body: { error: `Snapshot "${fromId}" not found` } };
+    const before = snapshotToLightState(snap);
+    const after = await captureLightState(host);
+    const diff = diffSessionStates(before, after);
+    return { status: 200, body: { snapshotId: snap.id, diff, formatted: formatSessionDiff(diff) } };
+  }
+
+  if (method === "GET" && pathname === "/api/v1/producer") {
+    return { status: 200, body: loadProducerProfile(storageDir) };
+  }
+
+  if (method === "POST" && pathname === "/api/v1/producer") {
+    const denied = requireAdmin();
+    if (denied) return denied;
+    if (typeof body.content !== "string") {
+      return { status: 400, body: { error: "content must be a string" } };
+    }
+    const saved = saveProducerProfile(storageDir, body.content);
+    return { status: 200, body: saved };
+  }
+
+  if (method === "GET" && pathname === "/api/v1/chains") {
+    return { status: 200, body: { chains: chains.list() } };
+  }
+
+  if (method === "POST" && pathname === "/api/v1/chains") {
+    const denied = requireAdmin();
+    if (denied) return denied;
+    const action = String(body.action ?? "apply");
+    if (action === "save") {
+      const res = await executeMcpTool(
+        "save_fx_chain",
+        { track_id: body.track_id, slug: body.slug, name: body.name, description: body.description },
+        { host, snapshots, scope, chains, storageDir },
+      );
+      return { status: 201, body: res };
+    }
+    const res = await executeMcpTool(
+      "apply_fx_chain",
+      { track_id: body.track_id, slug: body.slug, clear_existing_effects: body.clear_existing_effects },
+      { host, snapshots, scope, chains, storageDir },
+    );
+    return { status: 200, body: res };
+  }
+
+  if (method === "POST" && pathname === "/api/v1/ab") {
+    const denied = requireAdmin();
+    if (denied) return denied;
+    const res = await executeMcpTool(
+      "toggle_mix_ab",
+      { action: body.action ?? "toggle" },
+      { host, snapshots, scope, abState: opts.abState },
+    );
+    return { status: 200, body: res };
+  }
+
+  if (method === "GET" && pathname === "/api/v1/osc/status") {
+    if (!opts.osc) {
+      return { status: 200, body: { enabled: false, connected: false, error: "OSC sidecar not initialized" } };
+    }
+    return { status: 200, body: await opts.osc.ping(600) };
+  }
+
+  if (method === "POST" && pathname === "/api/v1/osc/action") {
+    const denied = requireAdmin();
+    if (denied) return denied;
+    const action = String(body.action ?? "");
+    try {
+      const res = await executeMcpTool("osc_transport", { ...body, action }, { host, snapshots, scope, osc: opts.osc });
+      return { status: 200, body: res };
+    } catch (err) {
+      return { status: 400, body: { error: (err as Error).message } };
+    }
+  }
+
+  if (method === "GET" && pathname === "/api/v1/midi/export-session") {
+    const exported = (await executeMcpTool(
+      "export_session_midi_base64",
+      {},
+      { host, snapshots, scope },
+    )) as { base64: string };
+    return {
+      status: 200,
+      contentType: "audio/midi",
+      body: Buffer.from(exported.base64, "base64"),
+    };
+  }
+
+  if (method === "POST" && pathname === "/api/v1/midi/import") {
+    const denied = requireAdmin();
+    if (denied) return denied;
+    if (typeof body.base64 !== "string" || !body.base64.trim()) {
+      return { status: 400, body: { error: "base64 .mid payload is required" } };
+    }
+    const imported = await executeMcpTool(
+      "import_midi_file_base64",
+      {
+        base64: body.base64,
+        track_id: body.track_id,
+        start_beat: body.start_beat,
+        apply_tempo: body.apply_tempo,
+      },
+      { host, snapshots, scope },
+    );
+    return { status: 200, body: imported };
+  }
+
   const midiExportMatch = pathname.match(/^\/api\/v1\/clips\/([^/]+)\/([^/]+)\/midi$/);
   if (method === "GET" && midiExportMatch) {
     const trackId = decodeURIComponent(midiExportMatch[1]!);
@@ -257,6 +418,64 @@ export async function handleRestRequest(opts: {
       trackName: mc.name,
     });
     return { status: 200, contentType: "audio/midi", body: bytes };
+  }
+
+  if (method === "POST" && pathname === "/api/v1/chat") {
+    const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+    if (!prompt) {
+      return { status: 400, body: { error: "prompt is required" } };
+    }
+    const reqMode: AgentMode = body.mode === "plan" || scope === "readonly" ? "plan" : "execute";
+    if (body.mode === "execute" && scope !== "admin") {
+      return { status: 403, body: { error: "Read-only token may only run chat in mode='plan'" } };
+    }
+
+    const sessionId =
+      typeof body.sessionId === "string" && body.sessionId.trim()
+        ? body.sessionId.trim().slice(0, 64)
+        : "default";
+
+    const getConfig = opts.getConfig ?? (() => opts.config!);
+    const agents = opts.agents ?? new Map<string, CadenceSessionAgent>();
+    let agent = agents.get(sessionId);
+    if (!agent) {
+      if (agents.size >= 32) {
+        const oldestKey = agents.keys().next().value;
+        if (oldestKey) agents.delete(oldestKey);
+      }
+      agent = new CadenceSessionAgent({
+        host,
+        snapshots,
+        skills,
+        chains,
+        osc: opts.osc,
+        storageDir,
+        getConfig,
+        providerOverride: opts.providerOverride,
+        abState: opts.abState,
+      });
+      agents.set(sessionId, agent);
+    }
+
+    const res = await agent.runTurn({ prompt, mode: reqMode, scope });
+    return { status: 200, body: { sessionId, ...res } };
+  }
+
+  const chatSessionMatch = pathname.match(/^\/api\/v1\/chat\/([^/]+)$/);
+  if (chatSessionMatch) {
+    const sessionId = decodeURIComponent(chatSessionMatch[1]!);
+    const agent = opts.agents?.get(sessionId);
+    if (method === "GET") {
+      return {
+        status: 200,
+        body: { sessionId, history: agent ? agent.getHistory() : [] },
+      };
+    }
+    if (method === "DELETE") {
+      if (agent) agent.resetHistory();
+      opts.agents?.delete(sessionId);
+      return { status: 200, body: { ok: true, sessionId } };
+    }
   }
 
   return { status: 404, body: { error: `Unknown endpoint: ${method} ${pathname}` } };

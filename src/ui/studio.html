@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cadence v2.0 — Side-by-Side Web Studio</title>
+  <style>
+    :root {
+      --bg: #1e1e1e;
+      --panel: #272727;
+      --panel-alt: #2f2f2f;
+      --border: #3d3d3d;
+      --text: #e8e8e8;
+      --muted: #9e9e9e;
+      --accent: #ff8c00;
+      --accent-dim: rgba(255, 140, 0, 0.16);
+      --green: #3ddc84;
+      --red: #ff5f56;
+      --blue: #4da3ff;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      background: #171717;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.2px; }
+    .badge {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--accent-dim);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .status-pill {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .status-pill.ok { border-color: var(--green); color: var(--green); }
+    .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    button {
+      background: var(--panel-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+    button.danger { border-color: var(--red); color: var(--red); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    input, textarea, select {
+      background: #191919;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 9px;
+      font-family: inherit;
+      font-size: 12px;
+    }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 290px 1fr 330px;
+      min-height: 0;
+    }
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; overflow-y: auto; }
+    }
+    aside, section {
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--panel);
+    }
+    aside:last-child { border-right: none; }
+    .pane-head {
+      padding: 9px 12px;
+      font-weight: 600;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #232323;
+    }
+    .pane-body {
+      padding: 10px 12px;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 9px 10px;
+    }
+    .track-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+    }
+    .track-row:last-child { border-bottom: none; }
+    .mono { font-family: var(--mono); font-size: 11px; }
+    .muted { color: var(--muted); font-size: 11px; }
+    .chat-log {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: #1c1c1c;
+    }
+    .msg {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      white-space: pre-wrap;
+      line-height: 1.45;
+      max-width: 94%;
+    }
+    .msg.user { align-self: flex-end; background: #2d261c; border-color: #6b491c; }
+    .msg.assistant { align-self: flex-start; background: var(--panel); }
+    .msg .meta { font-size: 11px; color: var(--muted); margin-bottom: 5px; font-family: var(--mono); }
+    .composer {
+      border-top: 1px solid var(--border);
+      padding: 10px 12px;
+      background: #222;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .composer-row { display: flex; gap: 8px; align-items: stretch; }
+    .composer textarea { flex: 1; resize: none; min-height: 54px; }
+    .tabs { display: flex; border-bottom: 1px solid var(--border); background: #232323; }
+    .tab {
+      flex: 1;
+      padding: 8px 6px;
+      text-align: center;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+    }
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .auth-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.78);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 99;
+    }
+    .auth-box {
+      width: min(440px, 92vw);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    pre.diff-box {
+      margin: 0;
+      font-family: var(--mono);
+      font-size: 11px;
+      white-space: pre-wrap;
+      color: #cfe8d5;
+      background: #171717;
+      padding: 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <div id="authModal" class="auth-overlay">
+    <div class="auth-box">
+      <div class="brand">
+        <span>Cadence Web Studio</span>
+        <span class="badge">v2.0</span>
+      </div>
+      <div class="muted">
+        Enter your Cadence Bridge Bearer token (Admin <code>cad_adm_…</code> for full editing, or Read-Only <code>cad_ro_…</code> for client review &amp; MIDI downloads). Held in <code>sessionStorage</code> only.
+      </div>
+      <input id="tokenInput" type="password" placeholder="Paste cad_adm_... or cad_ro_..." autocomplete="off" />
+      <div id="authError" class="muted" style="color: var(--red);"></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button id="connectBtn" class="primary">Connect to Session</button>
+      </div>
+    </div>
+  </div>
+
+  <header>
+    <div class="brand">
+      <span>CADENCE</span>
+      <span class="badge">STUDIO v2.0</span>
+      <span id="liveBadge" class="status-pill">Disconnected</span>
+      <span id="tempoBadge" class="status-pill mono">-- BPM</span>
+    </div>
+    <div class="toolbar">
+      <button id="oscPlayBtn" title="Requires CadenceOSC / AbletonOSC sidecar">Play</button>
+      <button id="oscStopBtn">Stop</button>
+      <button id="abBtn">Mix A/B</button>
+      <button id="undoBtn" class="danger">Undo Last</button>
+      <button id="exportMidiBtn">Export Session .mid</button>
+      <button id="refreshBtn">Refresh</button>
+      <button id="tokenSwitchBtn">Token</button>
+    </div>
+  </header>
+
+  <main>
+    <aside>
+      <div class="pane-head">
+        <span>Live Session Tree</span>
+        <span id="trackCount" class="mono">0 tracks</span>
+      </div>
+      <div id="sessionPane" class="pane-body">
+        <div class="muted">Connect with a token to inspect tracks, clips, and cue points.</div>
+      </div>
+    </aside>
+
+    <section>
+      <div class="pane-head">
+        <span>Autonomous Studio Agent</span>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <label class="muted" style="display:flex; align-items:center; gap:4px; cursor:pointer;">
+            <input type="checkbox" id="planModeToggle" /> Plan Only
+          </label>
+          <button id="clearChatBtn" style="padding:3px 7px; font-size:11px;">Clear</button>
+        </div>
+      </div>
+      <div id="chatLog" class="chat-log">
+        <div class="msg assistant">
+          <div class="meta">cadence-agent · ready</div>
+          Ask me to compose, harmonize, slice audio, balance LUFS/headroom, or plan arrangements while Live stays unlocked.
+        </div>
+      </div>
+      <div class="composer">
+        <div class="composer-row">
+          <textarea id="promptInput" placeholder="e.g. Analyze audio masking, carve 250 Hz on keys, and add a ghost-snare hip-hop drum fill on bar 4…"></textarea>
+          <button id="sendBtn" class="primary">Send</button>
+        </div>
+        <div id="chatStatus" class="muted">Ctrl/Cmd + Enter to send · Plan mode disables mutating tools</div>
+      </div>
+    </section>
+
+    <aside>
+      <div class="tabs">
+        <div class="tab active" data-tab="diff">Diff &amp; DSP</div>
+        <div class="tab" data-tab="chains">Chains &amp; Snaps</div>
+        <div class="tab" data-tab="producer">PRODUCER.md</div>
+      </div>
+      <div id="rightPane" class="pane-body"></div>
+    </aside>
+  </main>
+
+  <script>
+    (() => {
+      const TOKEN_KEY = "cadence_studio_token_v2";
+      const SESSION_ID_KEY = "cadence_studio_chat_id";
+      let token = sessionStorage.getItem(TOKEN_KEY) || "";
+      let chatSessionId = sessionStorage.getItem(SESSION_ID_KEY) || "studio_" + Math.random().toString(36).slice(2, 10);
+      sessionStorage.setItem(SESSION_ID_KEY, chatSessionId);
+      let activeTab = "diff";
+      let cachedDiff = null;
+      let cachedDsp = null;
+      let cachedSnaps = [];
+      let cachedChains = [];
+      let cachedProducer = "";
+      let sending = false;
+
+      const $ = (id) => document.getElementById(id);
+
+      async function api(path, opts = {}) {
+        const headers = { ...(opts.headers || {}), Authorization: "Bearer " + token };
+        if (opts.body !== undefined && !headers["Content-Type"]) {
+          headers["Content-Type"] = "application/json";
+        }
+        const res = await fetch(path, {
+          method: opts.method || "GET",
+          headers,
+          body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        });
+        const text = await res.text();
+        let data = null;
+        try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+        if (!res.ok) {
+          throw new Error((data && data.error) || ("HTTP " + res.status));
+        }
+        return data;
+      }
+
+      function addEl(parent, tag, cls, text) {
+        const el = document.createElement(tag);
+        if (cls) el.className = cls;
+        if (text !== undefined) el.textContent = text;
+        parent.appendChild(el);
+        return el;
+      }
+
+      function appendChat(role, metaText, bodyText) {
+        const log = $("chatLog");
+        const box = addEl(log, "div", "msg " + role);
+        addEl(box, "div", "meta", metaText);
+        addEl(box, "div", "", bodyText);
+        log.scrollTop = log.scrollHeight;
+      }
+
+      async function refreshAll() {
+        const [session, tracksRes, snapsRes, chainsRes, diffRes, prodRes, oscRes] = await Promise.all([
+          api("/api/v1/session"),
+          api("/api/v1/tracks"),
+          api("/api/v1/snapshots"),
+          api("/api/v1/chains"),
+          api("/api/v1/diff"),
+          api("/api/v1/producer"),
+          api("/api/v1/osc/status"),
+        ]);
+
+        const badge = $("liveBadge");
+        badge.textContent = oscRes.connected ? "Live + OSC" : "Bridge Ready";
+        badge.className = "status-pill ok";
+        $("tempoBadge").textContent = session.tempo.toFixed(1) + " BPM · " + session.timeSignature.numerator + "/" + session.timeSignature.denominator;
+        $("trackCount").textContent = tracksRes.tracks.length + " tracks";
+
+        const sp = $("sessionPane");
+        sp.innerHTML = "";
+        const cueCard = addEl(sp, "div", "card");
+        addEl(cueCard, "div", "muted", "Cue Points (" + session.cuePoints.length + ")");
+        if (session.cuePoints.length === 0) {
+          addEl(cueCard, "div", "mono", "(none)");
+        } else {
+          for (const cp of session.cuePoints) {
+            addEl(cueCard, "div", "mono", cp.time + "b · " + cp.name);
+          }
+        }
+
+        for (const t of tracksRes.tracks) {
+          const card = addEl(sp, "div", "card");
+          const row = addEl(card, "div", "track-row");
+          addEl(row, "strong", "", t.name);
+          addEl(row, "span", "mono muted", t.kind.toUpperCase() + (t.mute ? " [M]" : "") + (t.solo ? " [S]" : ""));
+          const devNames = (t.devices || []).map((d) => d.name).join(" -> ");
+          addEl(card, "div", "muted", devNames ? "FX: " + devNames : "No devices");
+          for (const c of t.clips || []) {
+            const crow = addEl(card, "div", "track-row");
+            addEl(crow, "span", "mono", c.name + " (" + c.startTime + "b, " + c.duration + "b)");
+            if (c.kind === "midi") {
+              const dl = addEl(crow, "button", "", ".mid");
+              dl.style.padding = "2px 6px";
+              dl.style.fontSize = "11px";
+              dl.onclick = () => downloadMidi("/api/v1/clips/" + encodeURIComponent(t.handleId) + "/" + encodeURIComponent(c.handleId) + "/midi", c.name + ".mid");
+            }
+          }
+        }
+
+        cachedDiff = diffRes;
+        cachedSnaps = snapsRes.snapshots || [];
+        cachedChains = chainsRes.chains || [];
+        cachedProducer = prodRes.content || "";
+        renderRightTab();
+      }
+
+      async function downloadMidi(url, filename) {
+        const res = await fetch(url, { headers: { Authorization: "Bearer " + token } });
+        if (!res.ok) return alert("MIDI download failed: HTTP " + res.status);
+        const blob = await res.blob();
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      }
+
+      function renderRightTab() {
+        const pane = $("rightPane");
+        pane.innerHTML = "";
+
+        if (activeTab === "diff") {
+          const diffCard = addEl(pane, "div", "card");
+          addEl(diffCard, "div", "muted", "Session Diff Since Last Snapshot");
+          addEl(diffCard, "pre", "diff-box", (cachedDiff && cachedDiff.formatted) || "No changes.");
+
+          const dspCard = addEl(pane, "div", "card");
+          addEl(dspCard, "div", "muted", "Audio Track Broadcast DSP & Masking");
+          const runBtn = addEl(dspCard, "button", "", "Run Batch Audio DSP");
+          runBtn.style.marginTop = "6px";
+          runBtn.onclick = async () => {
+            runBtn.disabled = true;
+            try {
+              cachedDsp = await api("/api/v1/audio/batch");
+              renderRightTab();
+            } catch (e) {
+              alert(e.message);
+            } finally {
+              runBtn.disabled = false;
+            }
+          };
+          if (cachedDsp) {
+            const lines = (cachedDsp.tracks || []).map((t) => t.name + ": " + t.summary);
+            if ((cachedDsp.masking || []).length > 0) {
+              lines.push("", "Masking Conflicts:");
+              for (const m of cachedDsp.masking) lines.push("- " + m.suggestion);
+            }
+            addEl(dspCard, "pre", "diff-box", lines.join("\n") || "No audio tracks analyzed.");
+          }
+        } else if (activeTab === "chains") {
+          const snapCard = addEl(pane, "div", "card");
+          addEl(snapCard, "div", "muted", "Snapshots Time-Machine (" + cachedSnaps.length + ")");
+          for (const s of cachedSnaps.slice(0, 8)) {
+            const row = addEl(snapCard, "div", "track-row");
+            addEl(row, "span", "mono", s.command + " · " + s.summary.slice(0, 26));
+            const rBtn = addEl(row, "button", "", "Restore");
+            rBtn.style.padding = "2px 6px";
+            rBtn.style.fontSize = "11px";
+            rBtn.onclick = async () => {
+              try {
+                await api("/api/v1/snapshots/" + encodeURIComponent(s.id) + "/restore", { method: "POST", body: {} });
+                await refreshAll();
+              } catch (e) { alert(e.message); }
+            };
+          }
+          const chainCard = addEl(pane, "div", "card");
+          addEl(chainCard, "div", "muted", "Portable FX Chain Presets (" + cachedChains.length + ")");
+          for (const c of cachedChains) {
+            const row = addEl(chainCard, "div", "track-row");
+            addEl(row, "span", "", c.name + " (" + c.devices.map((d) => d.name).join("+") + ")");
+          }
+        } else {
+          const pCard = addEl(pane, "div", "card");
+          addEl(pCard, "div", "muted", "PRODUCER.md Studio Memory (injected into every turn)");
+          const ta = addEl(pCard, "textarea", "mono");
+          ta.style.width = "100%";
+          ta.style.minHeight = "260px";
+          ta.style.marginTop = "6px";
+          ta.value = cachedProducer;
+          const saveBtn = addEl(pCard, "button", "primary", "Save PRODUCER.md");
+          saveBtn.style.marginTop = "8px";
+          saveBtn.onclick = async () => {
+            try {
+              await api("/api/v1/producer", { method: "POST", body: { content: ta.value } });
+              cachedProducer = ta.value;
+              $("chatStatus").textContent = "Saved PRODUCER.md";
+            } catch (e) { alert(e.message); }
+          };
+        }
+      }
+
+      async function sendPrompt() {
+        const text = $("promptInput").value.trim();
+        if (!text || sending) return;
+        sending = true;
+        $("sendBtn").disabled = true;
+        $("promptInput").value = "";
+        const mode = $("planModeToggle").checked ? "plan" : "execute";
+        appendChat("user", "you · mode=" + mode, text);
+        $("chatStatus").textContent = "Agent working inside session…";
+        try {
+          const res = await api("/api/v1/chat", {
+            method: "POST",
+            body: { sessionId: chatSessionId, prompt: text, mode },
+          });
+          const traceNames = (res.toolTrace || []).map((t) => t.name + (t.ok ? "" : "(err)")).join(", ");
+          const meta = "cadence · steps=" + res.steps + (traceNames ? " · tools=[" + traceNames + "]" : "");
+          const body = res.reply + (res.diff && res.diff.hasChanges ? "\n\nDiff:\n" + res.diffSummary : "");
+          appendChat("assistant", meta, body);
+          $("chatStatus").textContent = "Done (" + (res.usage ? res.usage.totalTokens : 0) + " tokens)";
+          await refreshAll();
+        } catch (err) {
+          appendChat("assistant", "error", err.message);
+          $("chatStatus").textContent = "Error: " + err.message;
+        } finally {
+          sending = false;
+          $("sendBtn").disabled = false;
+        }
+      }
+
+      document.querySelectorAll(".tab").forEach((el) => {
+        el.addEventListener("click", () => {
+          document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+          el.classList.add("active");
+          activeTab = el.dataset.tab;
+          renderRightTab();
+        });
+      });
+
+      $("connectBtn").onclick = async () => {
+        const candidate = $("tokenInput").value.trim();
+        if (!candidate) return;
+        token = candidate;
+        $("authError").textContent = "";
+        try {
+          await refreshAll();
+          sessionStorage.setItem(TOKEN_KEY, token);
+          $("authModal").style.display = "none";
+        } catch (e) {
+          $("authError").textContent = "Connection failed: " + e.message;
+        }
+      };
+
+      $("tokenSwitchBtn").onclick = () => {
+        $("tokenInput").value = token;
+        $("authModal").style.display = "flex";
+      };
+
+      $("sendBtn").onclick = sendPrompt;
+      $("promptInput").addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") sendPrompt();
+      });
+      $("refreshBtn").onclick = () => refreshAll().catch((e) => alert(e.message));
+      $("clearChatBtn").onclick = async () => {
+        await api("/api/v1/chat/" + encodeURIComponent(chatSessionId), { method: "DELETE" }).catch(() => {});
+        $("chatLog").innerHTML = "";
+        appendChat("assistant", "cadence · cleared", "Started fresh studio conversation.");
+      };
+      $("abBtn").onclick = async () => {
+        try {
+          const res = await api("/api/v1/ab", { method: "POST", body: { action: "toggle" } });
+          $("chatStatus").textContent = "Mix A/B active: " + res.active;
+          await refreshAll();
+        } catch (e) { alert(e.message); }
+      };
+      $("undoBtn").onclick = async () => {
+        if (cachedSnaps.length === 0) return alert("No saved snapshots yet.");
+        try {
+          await api("/api/v1/snapshots/" + encodeURIComponent(cachedSnaps[0].id) + "/restore", { method: "POST", body: {} });
+          $("chatStatus").textContent = "Restored snapshot " + cachedSnaps[0].id;
+          await refreshAll();
+        } catch (e) { alert(e.message); }
+      };
+      $("exportMidiBtn").onclick = () => downloadMidi("/api/v1/midi/export-session", "cadence_session.mid");
+      $("oscPlayBtn").onclick = () => api("/api/v1/osc/action", { method: "POST", body: { action: "play" } }).catch((e) => alert(e.message));
+      $("oscStopBtn").onclick = () => api("/api/v1/osc/action", { method: "POST", body: { action: "stop" } }).catch((e) => alert(e.message));
+
+      if (token) {
+        refreshAll()
+          .then(() => { $("authModal").style.display = "none"; })
+          .catch(() => { $("authModal").style.display = "flex"; });
+      }
+    })();
+  </script>
+</body>
+</html>

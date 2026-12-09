@@ -23,7 +23,7 @@ await esbuild.build({
   logLevel: "info",
   minify: production,
   sourcemap: !production,
-  loader: { ".html": "text", ".md": "text" },
+  loader: { ".html": "text", ".md": "text", ".py": "text" },
   external: ["fsevents"],
 });
 
@@ -39,7 +39,7 @@ await esbuild.build({
   logLevel: "info",
   minify: production,
   sourcemap: !production,
-  loader: { ".html": "text", ".md": "text" },
+  loader: { ".html": "text", ".md": "text", ".py": "text" },
   banner: {
     js: "#!/usr/bin/env node\nimport { createRequire as __cadenceCreateRequire } from 'node:module';\nconst require = __cadenceCreateRequire(import.meta.url);\n",
   },

@@ -5,6 +5,7 @@ import {
   getScalePitchClasses,
   type MidiNote,
   type TimeSignature,
+  type TrackRole,
 } from "./theory.js";
 
 export function sanitizeNotes(notes: MidiNote[], clipDuration?: number): MidiNote[] {
@@ -33,9 +34,15 @@ export function sanitizeNotes(notes: MidiNote[], clipDuration?: number): MidiNot
       duration,
       velocity: Math.max(1, Math.min(127, Math.round(raw.velocity ?? 90))),
       muted: Boolean(raw.muted),
-      ...(raw.probability !== undefined ? { probability: Math.max(0, Math.min(1, raw.probability)) } : {}),
-      ...(raw.velocityDeviation !== undefined ? { velocityDeviation: raw.velocityDeviation } : {}),
-      ...(raw.releaseVelocity !== undefined ? { releaseVelocity: raw.releaseVelocity } : {}),
+      ...(raw.probability !== undefined && Number.isFinite(raw.probability)
+        ? { probability: Math.max(0, Math.min(1, raw.probability)) }
+        : {}),
+      ...(raw.velocityDeviation !== undefined && Number.isFinite(raw.velocityDeviation)
+        ? { velocityDeviation: Math.max(-127, Math.min(127, Math.round(raw.velocityDeviation))) }
+        : {}),
+      ...(raw.releaseVelocity !== undefined && Number.isFinite(raw.releaseVelocity)
+        ? { releaseVelocity: Math.max(0, Math.min(127, Math.round(raw.releaseVelocity))) }
+        : {}),
     });
   }
   return out.sort((a, b) => a.startTime - b.startTime || a.pitch - b.pitch);
@@ -45,12 +52,13 @@ export function sanitizeNotes(notes: MidiNote[], clipDuration?: number): MidiNot
  * Polyphonic-safe gap enforcer:
  * - Simultaneous notes in the same chord onset cluster NEVER shorten each other.
  * - Notes in cluster `i` only trim if they bleed past `cluster[i+1].startTime - minGapBeats`
- *   when `minGapBeats > 0`.
+ *   when `minGapBeats > 0` and `slideMode` is false (slideMode keeps intentional 808/Reese legato overlap).
  * - Same-pitch notes ALWAYS prevent overlap with the next occurrence of the same pitch.
  */
 export function enforceGaps(
   notes: MidiNote[],
   minGapBeats = 0.0625,
+  slideMode = false,
 ): MidiNote[] {
   if (notes.length <= 1) return notes.map((n) => ({ ...n }));
 
@@ -59,14 +67,12 @@ export function enforceGaps(
     0.02,
   );
 
-  // Trim cluster-to-cluster bleed (for monophonic separation while keeping chord voicings intact)
-  if (minGapBeats > 0) {
+  // Trim cluster-to-cluster bleed (skipped when slideMode is enabled so legato glides overlap cleanly)
+  if (minGapBeats > 0 && !slideMode) {
     for (let i = 0; i < clusters.length - 1; i++) {
       const current = clusters[i]!;
       const next = clusters[i + 1]!;
       const isChordCluster = current.notes.length > 1;
-      // For chords, allow gentle legato/overlap unless explicitly exceeding next onset by > minGapBeats;
-      // prevent same-pitch re-articulation overlap below.
       if (!isChordCluster) {
         const note = current.notes[0]!;
         const gap = next.startTime - (note.startTime + note.duration);
@@ -217,6 +223,9 @@ export interface MelodyValidationOptions {
   maxOnsetsPerBar?: number;
   velRange?: [number, number];
   minGap?: number;
+  slideMode?: boolean;
+  allowBorrowedChords?: boolean;
+  role?: TrackRole;
 }
 
 export interface MelodyValidationResult {
@@ -231,21 +240,34 @@ export interface MelodyValidationResult {
   };
 }
 
+function defaultVelocityRange(role?: TrackRole): [number, number] {
+  if (role === "drums") return [25, 125];
+  if (role === "bass") return [50, 124];
+  return [40, 122];
+}
+
 export function runMelodyValidators(
   rawNotes: MidiNote[],
   opts: MelodyValidationOptions,
 ): MelodyValidationResult {
   const sanitized = sanitizeNotes(rawNotes, opts.clipDuration);
   const sig = opts.timeSignature ?? DEFAULT_TIME_SIGNATURE;
-  const afterDensity = clampMelodyDensity(sanitized, opts.maxOnsetsPerBar ?? 8, sig);
+  const defaultMaxOnsets = opts.role === "bass" ? 16 : 8;
+  const afterDensity = clampMelodyDensity(
+    sanitized,
+    opts.maxOnsetsPerBar ?? defaultMaxOnsets,
+    sig,
+  );
   const densityDropped = sanitized.length - afterDensity.length;
 
-  const allowed = getScalePitchClasses({
-    scaleMode: opts.scaleMode,
-    scaleName: opts.scaleName,
-    rootNote: opts.rootNote,
-    scaleIntervals: opts.scaleIntervals,
-  });
+  const allowed = opts.allowBorrowedChords
+    ? null
+    : getScalePitchClasses({
+        scaleMode: opts.scaleMode,
+        scaleName: opts.scaleName,
+        rootNote: opts.rootNote,
+        scaleIntervals: opts.scaleIntervals,
+      });
 
   let scaleSnapped = 0;
   let notes = afterDensity;
@@ -254,12 +276,13 @@ export function runMelodyValidators(
     notes = snapToScale(notes, allowed);
   }
 
-  notes = enforceGaps(notes, opts.minGap ?? 0.0625);
-  notes = humanizeVelocities(notes, opts.velRange ?? [55, 115]);
+  notes = enforceGaps(notes, opts.minGap ?? 0.0625, Boolean(opts.slideMode));
+  notes = humanizeVelocities(notes, opts.velRange ?? defaultVelocityRange(opts.role));
 
   const report =
     `validators: ${rawNotes.length} notes -> ${notes.length} ` +
-    `(density-dropped ${densityDropped}, scale-snapped ${scaleSnapped}, polyphonic-safe gaps, humanized)`;
+    `(density-dropped ${densityDropped}, scale-snapped ${scaleSnapped}, ` +
+    `${opts.slideMode ? "legato-slide" : "polyphonic-safe"} gaps, humanized)`;
 
   return {
     notes,

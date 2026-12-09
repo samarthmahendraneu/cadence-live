@@ -1,4 +1,5 @@
 import {
+  type SessionSlotSnapshot,
   type SessionSnapshot,
   type SnapshotStore,
   type TrackStateSnapshot,
@@ -99,6 +100,29 @@ async function snapshotTrack(
   const panning = await t.mixer.panning.getValue();
   const sends = await Promise.all(t.mixer.sends.map((s) => s.getValue()));
 
+  const clipSlots: SessionSlotSnapshot[] = [];
+  for (let sIdx = 0; sIdx < t.clipSlots.length; sIdx++) {
+    const c = t.clipSlots[sIdx]?.clip;
+    if (!c) {
+      clipSlots.push({ slotIndex: sIdx, clip: null });
+    } else if (c.kind === "midi") {
+      const mc = c as LiveMidiClip;
+      clipSlots.push({
+        slotIndex: sIdx,
+        clip: {
+          handleId: mc.handleId,
+          name: mc.name,
+          startTime: mc.startTime,
+          duration: mc.duration,
+          color: mc.color,
+          looping: mc.looping,
+          muted: mc.muted,
+          notes: mc.notes.map((n) => ({ ...n })),
+        },
+      });
+    }
+  }
+
   return {
     handleId: t.handleId,
     group,
@@ -123,6 +147,7 @@ async function snapshotTrack(
           notes: mc.notes.map((n) => ({ ...n })),
         };
       }),
+    ...(clipSlots.some((s) => s.clip !== null) ? { clipSlots } : {}),
     devices,
   };
 }
@@ -160,7 +185,9 @@ export async function restoreSessionSnapshot(
 ): Promise<{
   restoredTracks: number;
   restoredClips: number;
+  restoredSessionClips: number;
   restoredParams: number;
+  restoredCuePoints: number;
   skippedTracks: string[];
 }> {
   const song = host.song;
@@ -168,7 +195,9 @@ export async function restoreSessionSnapshot(
 
   let restoredTracks = 0;
   let restoredClips = 0;
+  let restoredSessionClips = 0;
   let restoredParams = 0;
+  let restoredCuePoints = 0;
   const skippedTracks: string[] = [];
   const matchedTrackIds = new Set<string>();
 
@@ -279,6 +308,26 @@ export async function restoreSessionSnapshot(
         throw err;
       }
     }
+
+    // Restore Session View MIDI clipSlots if recorded
+    if (track.kind === "midi" && tSnap.clipSlots) {
+      for (const slotSnap of tSnap.clipSlots) {
+        const slot = track.clipSlots[slotSnap.slotIndex];
+        if (!slot) continue;
+        if (slot.clip) {
+          await slot.deleteClip();
+        }
+        if (slotSnap.clip) {
+          const sc = await slot.createMidiClip(Math.max(0.25, slotSnap.clip.duration));
+          sc.name = slotSnap.clip.name;
+          sc.color = slotSnap.clip.color;
+          sc.looping = slotSnap.clip.looping;
+          sc.muted = slotSnap.clip.muted;
+          sc.notes = slotSnap.clip.notes.map((n) => ({ ...n }));
+          restoredSessionClips++;
+        }
+      }
+    }
   }
 
   // Restore cue points
@@ -288,7 +337,104 @@ export async function restoreSessionSnapshot(
   for (const cpSnap of snap.cuePoints) {
     const cp = await song.createCuePoint(cpSnap.time);
     cp.name = cpSnap.name;
+    restoredCuePoints++;
   }
 
-  return { restoredTracks, restoredClips, restoredParams, skippedTracks };
+  return {
+    restoredTracks,
+    restoredClips,
+    restoredSessionClips,
+    restoredParams,
+    restoredCuePoints,
+    skippedTracks,
+  };
+}
+
+export interface MixABTrackState {
+  handleId: string;
+  name: string;
+  mute: boolean;
+  solo: boolean;
+  volume: number;
+  panning: number;
+  sends: number[];
+  devices: Array<{
+    handleId: string;
+    name: string;
+    params: Array<{ name: string; value: number }>;
+  }>;
+}
+
+export interface MixABState {
+  label: string;
+  capturedAt: string;
+  tracks: MixABTrackState[];
+}
+
+export async function captureMixABState(host: LiveHost, label = "State"): Promise<MixABState> {
+  const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
+  const tracks: MixABTrackState[] = [];
+  for (const t of all) {
+    const devices = await Promise.all(
+      t.devices.map(async (d) => ({
+        handleId: d.handleId,
+        name: d.name,
+        params: (await readDeviceParamsSnapshot(d)).map((p) => ({
+          name: p.name,
+          value: p.currentValue,
+        })),
+      })),
+    );
+    tracks.push({
+      handleId: t.handleId,
+      name: t.name,
+      mute: t.mute,
+      solo: t.solo,
+      volume: await t.mixer.volume.getValue(),
+      panning: await t.mixer.panning.getValue(),
+      sends: await Promise.all(t.mixer.sends.map((s) => s.getValue())),
+      devices,
+    });
+  }
+  return { label, capturedAt: new Date().toISOString(), tracks };
+}
+
+export async function applyMixABState(
+  host: LiveHost,
+  state: MixABState,
+): Promise<{ appliedTracks: number; appliedParams: number }> {
+  const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
+  let appliedTracks = 0;
+  let appliedParams = 0;
+
+  for (const ts of state.tracks) {
+    const trk = all.find((t) => t.handleId === ts.handleId) ?? all.find((t) => t.name === ts.name);
+    if (!trk) continue;
+    trk.mute = ts.mute;
+    trk.solo = ts.solo;
+    await trk.mixer.volume.setValue(Math.max(trk.mixer.volume.min, Math.min(trk.mixer.volume.max, ts.volume)));
+    await trk.mixer.panning.setValue(Math.max(trk.mixer.panning.min, Math.min(trk.mixer.panning.max, ts.panning)));
+    for (let i = 0; i < Math.min(trk.mixer.sends.length, ts.sends.length); i++) {
+      const s = trk.mixer.sends[i]!;
+      await s.setValue(Math.max(s.min, Math.min(s.max, ts.sends[i]!)));
+    }
+    for (const dSnap of ts.devices) {
+      const dev =
+        trk.devices.find((d) => d.handleId === dSnap.handleId) ??
+        trk.devices.find((d) => d.name === dSnap.name);
+      if (!dev) continue;
+      for (const pSnap of dSnap.params) {
+        const param = dev.parameters.find((p) => p.name === pSnap.name);
+        if (!param) continue;
+        try {
+          await param.setValue(Math.max(param.min, Math.min(param.max, pSnap.value)));
+          appliedParams++;
+        } catch {
+          // ignore read-only param
+        }
+      }
+    }
+    appliedTracks++;
+  }
+  return { appliedTracks, appliedParams };
 }

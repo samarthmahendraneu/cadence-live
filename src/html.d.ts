@@ -9,3 +9,9 @@ declare module "*.md" {
   const content: string;
   export default content;
 }
+
+// .py sidecar Remote Script templates are inlined as text strings (loader: { ".py": "text" })
+declare module "*.py" {
+  const content: string;
+  export default content;
+}

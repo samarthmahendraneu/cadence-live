@@ -26,10 +26,12 @@ import * as path from "node:path";
 import * as readline from "node:readline";
 import { analyzeWavBuffer } from "./src/core/audio/wav-analyzer.js";
 import { ConfigManager } from "./src/core/config.js";
+import { critiqueMidiClip } from "./src/core/music/critic.js";
 import { runMelodyValidators } from "./src/core/music/validators.js";
 import { SnapshotStore } from "./src/core/snapshots/store.js";
 import { createTestWavBuffer } from "./src/live/adapter.js";
 import { runAgent } from "./src/providers/agent.js";
+import { decodeOscMessage, encodeOscMessage } from "./src/sidecar/osc-codec.js";
 
 const tmpDir = process.env.CADENCE_TMP_DIR!;
 
@@ -53,14 +55,35 @@ const midiRate = Math.round((tenKNotes.length / midiMs) * 1000);
 assert.ok(midiRes.notes.length > 0);
 console.log(`[BENCH] Polyphonic MIDI Validator (10k notes): ${midiMs.toFixed(2)} ms (${midiRate} notes/sec)`);
 
-// ── Benchmark 2: Pure-TS WAV DSP Analyzer (5s 48kHz stereo 16-bit PCM) ───────
+// ── Benchmark 2: Pure-TS Broadcast Stereo DSP (LUFS/TruePeak/Harmony, 5s 48kHz) ─
 const wavBuf = createTestWavBuffer({ sampleRate: 48_000, durationSec: 5.0, amplitude: 0.75, freqHz: 220 });
 const wavStart = performance.now();
 const wavRes = analyzeWavBuffer(wavBuf, 120);
 const wavMs = performance.now() - wavStart;
 const wavMbPerSec = (wavBuf.length / (1024 * 1024)) / (wavMs / 1000);
 assert.equal(wavRes.sampleRate, 48_000);
-console.log(`[BENCH] WAV DSP Analyzer (5s 48kHz stereo, ${(wavBuf.length / 1024).toFixed(0)} KB): ${wavMs.toFixed(2)} ms (${wavMbPerSec.toFixed(1)} MB/sec)`);
+assert.ok(Number.isFinite(wavRes.lufsIntegrated) && Number.isFinite(wavRes.truePeakDbtp));
+console.log(`[BENCH] Broadcast Stereo DSP + Key/Chords (5s 48kHz, ${(wavBuf.length / 1024).toFixed(0)} KB): ${wavMs.toFixed(2)} ms (${wavMbPerSec.toFixed(1)} MB/sec)`);
+
+// ── Benchmark 2B: Symbolic Music Critic (1,000 clip evaluations) ──────────────
+const criticNotes = tenKNotes.slice(0, 64);
+const criticStart = performance.now();
+for (let i = 0; i < 1000; i++) {
+  const rep = critiqueMidiClip({ notes: criticNotes, role: "melody", totalBeats: 16 });
+  assert.ok(rep.score >= 0);
+}
+const criticMs = performance.now() - criticStart;
+console.log(`[BENCH] Symbolic Music Critic (1,000 clips): ${criticMs.toFixed(2)} ms (${Math.round((1000 / criticMs) * 1000)} clips/sec)`);
+
+// ── Benchmark 2C: Binary OSC 1.0 Codec (10,000 round-trips) ───────────────────
+const oscStart = performance.now();
+for (let i = 0; i < 10_000; i++) {
+  const pkt = encodeOscMessage("/cadence/clip/set_automation", [0, i % 8, 1, 2, { type: "f", value: 0.75 }]);
+  const dec = decodeOscMessage(pkt);
+  assert.equal(dec.args[0], 0);
+}
+const oscMs = performance.now() - oscStart;
+console.log(`[BENCH] Binary OSC 1.0 Codec (10k round-trips): ${oscMs.toFixed(2)} ms (${Math.round((10_000 / oscMs) * 1000)} msgs/sec)`);
 
 // ── Helper: Spawn Bridge ─────────────────────────────────────────────────────
 async function startBridge(storageDir: string) {

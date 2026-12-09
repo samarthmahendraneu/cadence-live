@@ -1,5 +1,8 @@
 import * as http from "node:http";
 import type * as net from "node:net";
+import * as path from "node:path";
+import type { CadenceSessionAgent } from "../agent/session-agent.js";
+import { FxChainStore } from "../core/chains/store.js";
 import {
   validateBridgeBindPolicy,
   type CadenceConfig,
@@ -11,9 +14,14 @@ import {
   validateLocalHostHeader,
   validateOriginHeader,
 } from "../core/security.js";
+import { SkillRegistry } from "../core/skills/registry.js";
 import type { SnapshotStore } from "../core/snapshots/store.js";
+import { CADENCE_VERSION } from "../core/version.js";
 import type { LiveHost } from "../live/adapter.js";
-import { handleMcpJsonRpc, type AuthScope, type JsonRpcRequest } from "./mcp-handler.js";
+import type { LLMProvider } from "../providers/types.js";
+import { AbletonOscSidecar } from "../sidecar/osc-client.js";
+import studioHtml from "../ui/studio.html";
+import { handleMcpJsonRpc, type AuthScope, type JsonRpcRequest, type MixABController } from "./mcp-handler.js";
 import { handleRestRequest } from "./rest-handler.js";
 
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
@@ -24,12 +32,26 @@ export class CadenceBridgeServer {
   private readonly limiter = new SlidingWindowRateLimiter(120, 60_000);
   private boundPort: number | null = null;
   private boundHost: string | null = null;
+  private readonly storageDir: string;
+  private readonly chains: FxChainStore;
+  private readonly skills: SkillRegistry;
+  private readonly osc: AbletonOscSidecar;
+  private readonly agents = new Map<string, CadenceSessionAgent>();
+  private readonly abState: MixABController = { current: "A", stateA: null, stateB: null };
+  private readonly providerOverride?: LLMProvider;
 
   constructor(
     private readonly host: LiveHost,
     private readonly snapshots: SnapshotStore,
     private config: CadenceConfig,
-  ) {}
+    extra?: { storageDir?: string; skills?: SkillRegistry; providerOverride?: LLMProvider },
+  ) {
+    this.storageDir = extra?.storageDir ?? path.dirname(snapshots.snapshotsDir);
+    this.chains = new FxChainStore(this.storageDir);
+    this.skills = extra?.skills ?? new SkillRegistry(this.storageDir);
+    this.osc = new AbletonOscSidecar(config);
+    this.providerOverride = extra?.providerOverride;
+  }
 
   isRunning(): boolean {
     return this.server !== null && this.server.listening;
@@ -50,6 +72,7 @@ export class CadenceBridgeServer {
       nextConfig.bridgeReadOnlyToken !== this.config.bridgeReadOnlyToken;
 
     this.config = nextConfig;
+    this.osc.updateConfig(nextConfig);
     if (!nextConfig.bridgeEnabled) {
       await this.stop();
       return;
@@ -101,6 +124,7 @@ export class CadenceBridgeServer {
   }
 
   async stop(): Promise<void> {
+    this.osc.close();
     if (!this.server) return;
     const srv = this.server;
     this.server = null;
@@ -175,15 +199,30 @@ export class CadenceBridgeServer {
       return;
     }
 
+    if (method === "GET" && (url.pathname === "/studio" || url.pathname === "/studio/")) {
+      const len = Buffer.byteLength(studioHtml, "utf8");
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Length": len,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(studioHtml);
+      return;
+    }
+
     if (method === "GET" && url.pathname === "/api/v1/health") {
       this.sendJson(res, req, 200, {
         ok: true,
         name: "cadence-live",
-        version: "1.0.0",
+        version: CADENCE_VERSION,
         liveAttached: !this.host.isSimulated,
         simulated: this.host.isSimulated,
         provider: this.config.provider,
         model: this.config.model,
+        localCompact: this.config.localCompact,
+        oscEnabled: this.config.oscEnabled,
+        studioUrl: this.getUrl() ? `${this.getUrl()}/studio` : null,
         trackCount: this.host.song.tracks.length,
       });
       return;
@@ -232,6 +271,10 @@ export class CadenceBridgeServer {
           host: this.host,
           snapshots: this.snapshots,
           scope,
+          chains: this.chains,
+          osc: this.osc,
+          storageDir: this.storageDir,
+          abState: this.abState,
         });
         if (result.status === 202 || result.body === null) {
           res.writeHead(202, this.corsHeaders(req));
@@ -254,12 +297,22 @@ export class CadenceBridgeServer {
       const result = await handleRestRequest({
         method,
         pathname: url.pathname,
+        searchParams: url.searchParams,
         body: (parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)
           ? parsedBody
           : {}) as Record<string, unknown>,
         host: this.host,
         snapshots: this.snapshots,
         scope,
+        config: this.config,
+        getConfig: () => this.config,
+        storageDir: this.storageDir,
+        chains: this.chains,
+        skills: this.skills,
+        osc: this.osc,
+        agents: this.agents,
+        abState: this.abState,
+        providerOverride: this.providerOverride,
       });
       if (result.contentType === "audio/midi" && Buffer.isBuffer(result.body)) {
         res.writeHead(result.status, {

@@ -21,7 +21,9 @@ import { soundDesignDeviceCommand, soundDesignTrackCommand } from "./commands/so
 import { ConfigManager } from "./core/config.js";
 import { SkillRegistry } from "./core/skills/registry.js";
 import { SnapshotStore } from "./core/snapshots/store.js";
+import { CADENCE_VERSION } from "./core/version.js";
 import { RealLiveHost } from "./live/adapter.js";
+import { showReportDialog } from "./commands/context.js";
 
 export function activate(activation: ActivationContext): void {
   const sdkCtx = initialize(activation, "1.0.0");
@@ -35,7 +37,10 @@ export function activate(activation: ActivationContext): void {
 
   const snapshots = new SnapshotStore(configManager.storageDir);
   const skills = new SkillRegistry(configManager.storageDir);
-  const bridge = new CadenceBridgeServer(host, snapshots, config);
+  const bridge = new CadenceBridgeServer(host, snapshots, config, {
+    storageDir: configManager.storageDir,
+    skills,
+  });
 
   const runtime: CommandRuntime = {
     host,
@@ -76,6 +81,42 @@ export function activate(activation: ActivationContext): void {
   host.registerCommand("cadence.exportClipMidi", withErrorUI(runtime, "Export .mid", (arg) => exportClipMidiCommand(runtime, arg)));
   host.registerCommand("cadence.snapshots", withErrorUI(runtime, "Snapshots", () => manageSnapshotsCommand(runtime)));
   host.registerCommand("cadence.settings", withErrorUI(runtime, "Settings", () => settingsCommand(runtime)));
+  host.registerCommand("cadence.openStudio", withErrorUI(runtime, "Side-by-Side Web Studio", async () => {
+    const activeCfg = configManager.load().config;
+    if (!bridge.isRunning()) {
+      await showReportDialog(runtime, {
+        title: "Cadence Side-by-Side Web Studio",
+        subtitle: "Bridge is currently disabled",
+        body: [
+          "The persistent non-blocking Web Studio and `cadence chat` terminal run over Cadence's Loopback Bridge.",
+          "",
+          "To enable it:",
+          "1. Right-click any track/scene -> Cadence: Settings & MCP Bridge",
+          "2. Enable 'Loopback MCP / REST Bridge' (default 127.0.0.1:38421)",
+          "3. Open http://127.0.0.1:38421/studio in your browser side-by-side with Ableton Live",
+          "   OR run `cadence chat` in your terminal.",
+        ].join("\n"),
+      });
+      return;
+    }
+    const baseUrl = bridge.getUrl()!;
+    await showReportDialog(runtime, {
+      title: `Cadence Web Studio v${CADENCE_VERSION}`,
+      subtitle: "Persistent non-blocking workspace — runs alongside Ableton Live",
+      body: [
+        `Studio URL: ${baseUrl}/studio`,
+        `MCP URL:    ${baseUrl}/mcp`,
+        "",
+        `Admin Token:     ${activeCfg.bridgeAdminToken}`,
+        `Read-Only Token: ${activeCfg.bridgeReadOnlyToken}`,
+        "",
+        "Terminal TUI command:",
+        `  cadence chat --url ${baseUrl}`,
+        "",
+        "Paste either token into the Studio prompt (held in browser sessionStorage only).",
+      ].join("\n"),
+    });
+  }));
 
   // Context menu registration across all supported Live 12 scopes
   void host.ui.registerContextMenuAction("MidiClip", "Cadence: Edit this clip", "cadence.editClip");
@@ -101,11 +142,14 @@ export function activate(activation: ActivationContext): void {
   void host.ui.registerContextMenuAction("Scene", "Cadence: Build arrangement + Cue Points", "cadence.buildArrangement");
   void host.ui.registerContextMenuAction("Scene", "Cadence: Rearrange clips", "cadence.rearrangeArrangement");
   void host.ui.registerContextMenuAction("Scene", "Cadence: Snapshots / Time-Machine", "cadence.snapshots");
+  void host.ui.registerContextMenuAction("Scene", "Cadence: Open Side-by-Side Web Studio", "cadence.openStudio");
   void host.ui.registerContextMenuAction("Scene", "Cadence: Settings & MCP Bridge", "cadence.settings");
+  void host.ui.registerContextMenuAction("MidiTrack", "Cadence: Open Side-by-Side Web Studio", "cadence.openStudio");
+  void host.ui.registerContextMenuAction("AudioTrack", "Cadence: Open Side-by-Side Web Studio", "cadence.openStudio");
 
   void host.ui.registerContextMenuAction("MidiTrack.ArrangementSelection", "Cadence: Fill selection", "cadence.fillArrangementSelection");
   void host.ui.registerContextMenuAction("AudioTrack.ArrangementSelection", "Cadence: Fill / Analyze selection", "cadence.fillArrangementSelection");
   void host.ui.registerContextMenuAction("ClipSlotSelection", "Cadence: Fill selected slots", "cadence.fillClipSlotSelection");
 
-  console.log(`[Cadence] v1.0.0 ready (${config.provider}/${config.model}).`);
+  console.log(`[Cadence] v${CADENCE_VERSION} ready (${config.provider}/${config.model}).`);
 }

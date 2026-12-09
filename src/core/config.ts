@@ -34,6 +34,11 @@ export interface CadenceConfig {
   bridgeAllowRemote: boolean;
   bridgeAdminToken: string;
   bridgeReadOnlyToken: string;
+  oscEnabled: boolean;
+  oscHost: string;
+  oscSendPort: number;
+  oscReceivePort: number;
+  localCompact: boolean;
   logLevel: LogLevel;
 }
 
@@ -112,6 +117,11 @@ export function createDefaultConfig(): CadenceConfig {
     bridgeAllowRemote: false,
     bridgeAdminToken: generateToken("cad_adm"),
     bridgeReadOnlyToken: generateToken("cad_ro"),
+    oscEnabled: false, // opt-in optional AbletonOSC / CadenceOSC sidecar
+    oscHost: "127.0.0.1",
+    oscSendPort: 11000,
+    oscReceivePort: 11001,
+    localCompact: false,
     logLevel: "info",
   };
 }
@@ -128,6 +138,22 @@ export function validateBridgeBindPolicy(
     if (!cfg.bridgeAdminToken || cfg.bridgeAdminToken.length < 20) {
       throw new Error("Non-loopback bridge binding requires a strong bridgeAdminToken (>= 20 chars)");
     }
+  }
+}
+
+export function validateOscPolicy(
+  cfg: Pick<CadenceConfig, "oscHost" | "bridgeAllowRemote" | "oscSendPort" | "oscReceivePort">,
+): void {
+  if (!isLoopbackHost(cfg.oscHost) && !cfg.bridgeAllowRemote) {
+    throw new Error(
+      `Refusing to target non-loopback OSC host "${cfg.oscHost}" without bridgeAllowRemote=true`,
+    );
+  }
+  if (!Number.isInteger(cfg.oscSendPort) || cfg.oscSendPort < 1 || cfg.oscSendPort > 65535) {
+    throw new Error("oscSendPort must be an integer between 1 and 65535");
+  }
+  if (!Number.isInteger(cfg.oscReceivePort) || cfg.oscReceivePort < 0 || cfg.oscReceivePort > 65535) {
+    throw new Error("oscReceivePort must be an integer between 0 and 65535");
   }
 }
 
@@ -198,6 +224,11 @@ export class ConfigManager {
       bridgeReadOnlyToken:
         (typeof persisted.bridgeReadOnlyToken === "string" && persisted.bridgeReadOnlyToken.trim()) ||
         defaults.bridgeReadOnlyToken,
+      oscEnabled: parseBool(persisted.oscEnabled, defaults.oscEnabled),
+      oscHost: (typeof persisted.oscHost === "string" && persisted.oscHost.trim()) || defaults.oscHost,
+      oscSendPort: clampInt(persisted.oscSendPort, 1, 65535, defaults.oscSendPort),
+      oscReceivePort: clampInt(persisted.oscReceivePort, 1, 65535, defaults.oscReceivePort),
+      localCompact: parseBool(persisted.localCompact, defaults.localCompact),
       logLevel: isLogLevel(persisted.logLevel) ? persisted.logLevel : defaults.logLevel,
     };
 
@@ -257,6 +288,11 @@ export class ConfigManager {
         bridgeAllowRemote: parseBool(env.CADENCE_BRIDGE_ALLOW_REMOTE, p.bridgeAllowRemote),
         bridgeAdminToken: env.CADENCE_BRIDGE_TOKEN?.trim() || p.bridgeAdminToken,
         bridgeReadOnlyToken: env.CADENCE_BRIDGE_READONLY_TOKEN?.trim() || p.bridgeReadOnlyToken,
+        oscEnabled: parseBool(env.CADENCE_OSC_ENABLED, p.oscEnabled),
+        oscHost: env.CADENCE_OSC_HOST?.trim() || p.oscHost,
+        oscSendPort: clampInt(env.CADENCE_OSC_SEND_PORT, 1, 65535, p.oscSendPort),
+        oscReceivePort: clampInt(env.CADENCE_OSC_RECEIVE_PORT, 1, 65535, p.oscReceivePort),
+        localCompact: parseBool(env.CADENCE_LOCAL_COMPACT, p.localCompact),
         logLevel: isLogLevel(env.CADENCE_LOG_LEVEL) ? env.CADENCE_LOG_LEVEL : p.logLevel,
       },
     };
@@ -264,6 +300,7 @@ export class ConfigManager {
 
   save(config: CadenceConfig): void {
     validateBridgeBindPolicy(config);
+    validateOscPolicy(config);
     writeFileAtomic(this.configPath, JSON.stringify(config, null, 2) + "\n", 0o600);
   }
 
@@ -330,6 +367,11 @@ export class ConfigManager {
         patch.bridgeReadOnlyToken !== undefined && patch.bridgeReadOnlyToken.trim()
           ? patch.bridgeReadOnlyToken.trim()
           : current.bridgeReadOnlyToken,
+      oscEnabled: patch.oscEnabled !== undefined ? Boolean(patch.oscEnabled) : current.oscEnabled,
+      oscHost: patch.oscHost !== undefined && patch.oscHost.trim() ? patch.oscHost.trim() : current.oscHost,
+      oscSendPort: patch.oscSendPort !== undefined ? Math.round(patch.oscSendPort) : current.oscSendPort,
+      oscReceivePort: patch.oscReceivePort !== undefined ? Math.round(patch.oscReceivePort) : current.oscReceivePort,
+      localCompact: patch.localCompact !== undefined ? Boolean(patch.localCompact) : current.localCompact,
       logLevel: isLogLevel(patch.logLevel) ? patch.logLevel : current.logLevel,
     };
 
@@ -386,6 +428,11 @@ export function sanitizeConfigForDisplay(config: CadenceConfig): Record<string, 
       maskSecretValue(config.bridgeReadOnlyToken),
       [config.bridgeAdminToken, config.bridgeReadOnlyToken],
     ),
+    oscEnabled: config.oscEnabled,
+    oscHost: config.oscHost,
+    oscSendPort: config.oscSendPort,
+    oscReceivePort: config.oscReceivePort,
+    localCompact: config.localCompact,
     logLevel: config.logLevel,
   };
 }

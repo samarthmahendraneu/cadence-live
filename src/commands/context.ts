@@ -245,8 +245,8 @@ export const SET_DRUM_PATTERN_TOOL: ToolDef = {
   function: {
     name: "set_drum_pattern",
     description:
-      "Write a bar-repeating drum pattern. Define ONE base bar (base_pattern) that repeats on every bar, plus additive variation_bars for fills/crashes.",
-    strict: true,
+      "Write a drum pattern with optional MPC swing_pct (50-75), per-role Dilla push_pull_ms offsets, multi-bar cycle_bars, Live 12 per-hit probability/velocityDeviation/releaseVelocity, and additive or subtractive/replace variation_bars (including mute_roles for bar drops).",
+    strict: false,
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -267,6 +267,9 @@ export const SET_DRUM_PATTERN_TOOL: ToolDef = {
                   pitch: { type: "number" },
                   beat: { type: "number" },
                   velocity: { type: "number" },
+                  probability: { type: "number" },
+                  velocityDeviation: { type: "number" },
+                  releaseVelocity: { type: "number" },
                 },
               },
             },
@@ -280,6 +283,14 @@ export const SET_DRUM_PATTERN_TOOL: ToolDef = {
             required: ["bar_index", "hits"],
             properties: {
               bar_index: { type: "number" },
+              mode: { type: "string", enum: ["add", "replace"] },
+              mute_roles: {
+                type: "array",
+                items: {
+                  type: "string",
+                  enum: ["kick", "snare", "clap", "rim", "hat_closed", "hat_open", "tom", "cymbal", "perc", "other"],
+                },
+              },
               hits: {
                 type: "array",
                 items: {
@@ -290,11 +301,20 @@ export const SET_DRUM_PATTERN_TOOL: ToolDef = {
                     pitch: { type: "number" },
                     beat: { type: "number" },
                     velocity: { type: "number" },
+                    probability: { type: "number" },
+                    velocityDeviation: { type: "number" },
+                    releaseVelocity: { type: "number" },
                   },
                 },
               },
             },
           },
+        },
+        swing_pct: { type: "number" },
+        cycle_bars: { type: "number" },
+        push_pull_ms: {
+          type: "object",
+          additionalProperties: { type: "number" },
         },
         reasoning: { type: "string" },
       },
@@ -307,14 +327,16 @@ export const SET_NOTES_TOOL: ToolDef = {
   function: {
     name: "set_notes",
     description:
-      "Replace MIDI notes in the clip. Pitch = MIDI number (60=C3 in Ableton). Timing in beats relative to clip start.",
-    strict: true,
+      "Replace MIDI notes in the clip. Pitch = MIDI number (60=C3 in Ableton). Timing in beats relative to clip start. Optional Live 12 expression fields: probability (0..1), velocityDeviation (-127..127), releaseVelocity (0..127).",
+    strict: false,
     parameters: {
       type: "object",
       additionalProperties: false,
       required: ["phrase_plan", "notes", "reasoning"],
       properties: {
         phrase_plan: { type: "string" },
+        slide_mode: { type: "boolean" },
+        allow_borrowed_chords: { type: "boolean" },
         notes: {
           type: "array",
           items: {
@@ -327,6 +349,9 @@ export const SET_NOTES_TOOL: ToolDef = {
               duration: { type: "number" },
               velocity: { type: "number" },
               muted: { type: "boolean" },
+              probability: { type: "number" },
+              velocityDeviation: { type: "number" },
+              releaseVelocity: { type: "number" },
             },
           },
         },
