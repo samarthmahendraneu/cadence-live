@@ -12,6 +12,15 @@ import {
   VALID_PROVIDERS,
 } from "../core/config.js";
 import { initProducerProfile, loadProducerProfile } from "../core/memory/producer-profile.js";
+import {
+  loadLibraryIndex,
+  saveLibraryIndex,
+  scanLocalLibrary,
+  searchDrumKits,
+  searchPlugins,
+  searchSamples,
+  syncLibraryIndexToAbletonData,
+} from "../core/library/indexer.js";
 import { decodeMidiFile, encodeMidiFile, encodeMultiTrackMidiFile } from "../core/midi/smf.js";
 import { generateToken, redactSecrets, writeFileAtomic } from "../core/security.js";
 import { SkillRegistry } from "../core/skills/registry.js";
@@ -51,6 +60,8 @@ const VALUE_FLAGS = new Set([
   "--slice-out",
   "--target",
   "--once",
+  "--sample-dir",
+  "--kind",
 ]);
 
 interface ParsedArgs {
@@ -157,6 +168,7 @@ Usage:
   cadence producer <init|show> [--json]
   cadence chain list [--json]
   cadence skill <list|install <slug> <file.md>> [--json]
+  cadence library <scan [--sample-dir <dir>]|search [query] [--kind all|kits|samples|plugins]> [--json]
   cadence sidecar <install [--target dir]|ping> [--json]
 `);
 }
@@ -214,6 +226,7 @@ async function main(): Promise<void> {
             "producer",
             "chain",
             "skill",
+            "library",
             "sidecar",
           ],
         }),
@@ -308,6 +321,7 @@ async function main(): Promise<void> {
     const { config, configPath, quarantinedFile } = cfgMgr.load();
     const extHost = findExtensionHostBinary();
     const coreLib = getCoreLibraryDir();
+    const libIdx = loadLibraryIndex(cfgMgr.storageDir, config.extraSampleDirs);
     const nodeMajor = Number(process.versions.node.split(".")[0]);
     const report = {
       ok: nodeMajor >= 22,
@@ -324,6 +338,12 @@ async function main(): Promise<void> {
       extensionHostPath: extHost,
       coreLibraryFound: coreLib !== null,
       coreLibraryPath: coreLib,
+      libraryIndex: {
+        scannedAt: libIdx.scannedAt,
+        kits: libIdx.kits.length,
+        samples: libIdx.samples.length,
+        plugins: libIdx.plugins.length,
+      },
     };
     if (asJson) {
       console.log(JSON.stringify(report, null, 2));
@@ -336,6 +356,7 @@ async function main(): Promise<void> {
       console.log(`  Local Compact:  ${report.localCompact}`);
       console.log(`  ExtensionHost:  ${report.extensionHostPath ?? "not detected (only needed for npm start dev runner)"}`);
       console.log(`  Core Library:   ${report.coreLibraryPath ?? "not detected"}`);
+      console.log(`  Library Index:  ${report.libraryIndex.kits} kits, ${report.libraryIndex.samples} samples, ${report.libraryIndex.plugins} VST3/AU plugins`);
     }
     if (!report.ok) process.exit(1);
     return;
@@ -705,6 +726,68 @@ async function main(): Promise<void> {
       return;
     }
     throw new Error(`Unknown skill subcommand: "${sub}"`);
+  }
+
+  if (cmd === "library") {
+    const { config } = cfgMgr.load();
+    if (sub === "scan" || !sub) {
+      const sampleDirFlag = strFlag("--sample-dir");
+      const extraSampleDirs = [...config.extraSampleDirs];
+      if (sampleDirFlag) {
+        const resolved = path.resolve(sampleDirFlag);
+        if (!extraSampleDirs.includes(resolved)) {
+          extraSampleDirs.push(resolved);
+          cfgMgr.update({ extraSampleDirs });
+        }
+      }
+      const index = scanLocalLibrary({ extraSampleDirs });
+      const savedPath = saveLibraryIndex(cfgMgr.storageDir, index);
+      const syncedPaths = syncLibraryIndexToAbletonData(index);
+      const out = {
+        savedPath,
+        syncedPaths,
+        scannedAt: index.scannedAt,
+        coreLibraryDir: index.coreLibraryDir,
+        kits: index.kits.length,
+        samples: index.samples.length,
+        plugins: index.plugins.length,
+      };
+      console.log(
+        asJson
+          ? JSON.stringify(out, null, 2)
+          : `Indexed ${out.kits} drum kits, ${out.samples} samples, ${out.plugins} VST3/AU plugins -> ${savedPath}${syncedPaths.length ? ` (synced to Ableton Extensions Data: ${syncedPaths.join(", ")})` : ""}`,
+      );
+      return;
+    }
+    if (sub === "search") {
+      const kind = strFlag("--kind") ?? "all";
+      const query = positionals[2] ?? "";
+      const index = loadLibraryIndex(cfgMgr.storageDir, config.extraSampleDirs);
+      const kits = kind === "all" || kind === "kits" ? searchDrumKits(index, query, 20) : [];
+      const samples = kind === "all" || kind === "samples" ? searchSamples(index, query, undefined, 20) : [];
+      const plugins = kind === "all" || kind === "plugins" ? searchPlugins(index, query, undefined, 20) : [];
+      if (asJson) {
+        console.log(JSON.stringify({ query, kind, kits, samples, plugins }, null, 2));
+      } else {
+        if (kits.length) {
+          console.log(`Drum Kits (${kits.length}):`);
+          for (const k of kits) console.log(`  - ${k.name} [${k.source}]`);
+        }
+        if (samples.length) {
+          console.log(`Samples (${samples.length}):`);
+          for (const s of samples) console.log(`  - ${s.name} (${s.category}, ${s.source}) -> ${s.path}`);
+        }
+        if (plugins.length) {
+          console.log(`Plugins (${plugins.length}):`);
+          for (const p of plugins) console.log(`  - ${p.name} [${p.format.toUpperCase()}]`);
+        }
+        if (!kits.length && !samples.length && !plugins.length) {
+          console.log(`No matches for "${query}". Run "cadence library scan" first if empty.`);
+        }
+      }
+      return;
+    }
+    throw new Error(`Unknown library subcommand: "${sub}"`);
   }
 
   if (cmd === "sidecar") {

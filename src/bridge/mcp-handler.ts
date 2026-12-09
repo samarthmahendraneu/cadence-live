@@ -16,6 +16,12 @@ import {
 } from "../core/audio/wav-analyzer.js";
 import { FxChainStore } from "../core/chains/store.js";
 import {
+  loadLibraryIndex,
+  searchDrumKits,
+  searchPlugins,
+  searchSamples,
+} from "../core/library/indexer.js";
+import {
   decodeMidiFile,
   encodeMidiFile,
   encodeMultiTrackMidiFile,
@@ -1352,20 +1358,355 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "osc_load_browser_item",
-    description: "Search Live Browser instruments/FX/presets/VSTs and load onto a track via CadenceOSC sidecar.",
+    description: "Search Live Browser (plugins VST3/AU, drums, instruments, effects, samples, user_library) and load onto a track via CadenceOSC sidecar.",
     readOnly: false,
     inputSchema: {
       type: "object",
-      required: ["track_index", "query"],
-      properties: { track_index: { type: "number" }, query: { type: "string" } },
+      required: ["track_id", "query"],
+      properties: {
+        track_id: { type: "string" },
+        query: { type: "string" },
+        category: {
+          type: "string",
+          enum: ["all", "plugins", "drums", "instruments", "audio_effects", "midi_effects", "samples", "user_library", "packs"],
+        },
+      },
     },
-    execute: async (args, { osc }) => {
+    execute: async (args, { host, osc }) => {
       if (!osc) throw new Error("OSC sidecar not initialized");
-      const res = await osc.loadBrowserItem(Number(args.track_index), String(args.query));
-      return res;
+      const rawId = String(args.track_id);
+      const idxFromId = host.song.tracks.findIndex((t) => t.handleId === rawId);
+      const trackIdx = idxFromId >= 0 ? idxFromId : Number(args.track_id);
+      if (!Number.isInteger(trackIdx) || trackIdx < 0) {
+        throw new Error(`Invalid track_id "${args.track_id}"`);
+      }
+      return osc.loadBrowserItem(
+        trackIdx,
+        String(args.query),
+        typeof args.category === "string" ? args.category : "all",
+      );
+    },
+  },
+  {
+    name: "list_drum_kits",
+    description: "List available real sampled Drum Rack presets (.adg) from Ableton Core Library & User Library index.",
+    readOnly: true,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string" },
+        limit: { type: "number" },
+      },
+    },
+    execute: async (args, ctx) => {
+      const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
+      const idx = loadLibraryIndex(storageDir);
+      const matches = searchDrumKits(idx, typeof args.query === "string" ? args.query : "", Number(args.limit ?? 30));
+      return {
+        totalKits: idx.kits.length,
+        scannedAt: idx.scannedAt || null,
+        kits: matches.map((k) => ({
+          name: k.name,
+          slug: k.slug,
+          category: k.category,
+          source: k.source,
+          padCount: k.pads.length,
+          samplePads: k.pads.slice(0, 8).map((p) => `${p.note}:${p.label}`),
+        })),
+      };
+    },
+  },
+  {
+    name: "load_drum_kit",
+    description: "Load a real sampled Ableton Drum Rack kit preset onto a MIDI track by kit name or query (populates Drum Rack + Simpler pads with real WAV/AIF samples).",
+    readOnly: false,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      required: ["track_id", "kit_name"],
+      properties: {
+        track_id: { type: "string" },
+        kit_name: { type: "string" },
+        replace_existing: { type: "boolean" },
+      },
+    },
+    execute: async (args, ctx) => {
+      const track = ctx.host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
+      const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
+      const idx = loadLibraryIndex(storageDir);
+      const q = String(args.kit_name).trim().toLowerCase().replace(/\.adg$/, "");
+      const exact = idx.kits.find((k) => k.name.toLowerCase() === q || k.slug === q);
+      const match = exact ?? searchDrumKits(idx, q, 1)[0];
+      if (!match) {
+        throw new Error(
+          `Drum kit "${args.kit_name}" not found (indexed kits=${idx.kits.length}). Run "cadence library scan" if Library index is empty.`,
+        );
+      }
+
+      await captureSessionSnapshot(ctx.host, ctx.snapshots, "mcp:load_drum_kit", `Before loading kit "${match.name}" on "${track.name}"`);
+      if (args.replace_existing !== false) {
+        for (const dev of [...track.devices]) {
+          if (dev.kind === "drum_rack") continue;
+          try {
+            await track.deleteDevice(dev);
+          } catch {
+            // ignore non-removable devices
+          }
+        }
+      }
+
+      const log = await buildPadsIntoRack(track, match.pads);
+      return {
+        kitName: match.name,
+        padCount: match.pads.length,
+        results: log,
+        padMap: readDrumPadMap(track),
+      };
+    },
+  },
+  {
+    name: "search_samples",
+    description: "Search real WAV/AIF/FLAC samples across Ableton Core Library, User Library, Factory Packs, Splice, and configured extra sample folders.",
+    readOnly: true,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string" },
+        category: {
+          type: "string",
+          enum: ["all", "kick", "snare", "hihat", "clap", "rim", "tom", "cymbal", "808", "bass", "vocal", "perc", "synth", "fx", "loop", "other"],
+        },
+        limit: { type: "number" },
+      },
+    },
+    execute: async (args, ctx) => {
+      const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
+      const idx = loadLibraryIndex(storageDir);
+      const hits = searchSamples(
+        idx,
+        typeof args.query === "string" ? args.query : "",
+        typeof args.category === "string" ? args.category : undefined,
+        Number(args.limit ?? 35),
+      );
+      return {
+        totalSamples: idx.samples.length,
+        scannedAt: idx.scannedAt || null,
+        matches: hits,
+      };
+    },
+  },
+  {
+    name: "load_sample_to_simpler",
+    description: "Insert or reuse Simpler on a MIDI track and load a real audio sample (.wav/.aif/.flac) into it cleanly.",
+    readOnly: false,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      required: ["track_id", "sample_path"],
+      properties: {
+        track_id: { type: "string" },
+        sample_path: { type: "string" },
+        replace_existing_instruments: { type: "boolean" },
+      },
+    },
+    execute: async (args, ctx) => {
+      const track = ctx.host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
+      const samplePath = String(args.sample_path ?? "").trim();
+      if (!samplePath) throw new Error("sample_path is required");
+
+      await captureSessionSnapshot(ctx.host, ctx.snapshots, "mcp:load_sample_to_simpler", `Before loading sample onto "${track.name}"`);
+      if (args.replace_existing_instruments !== false) {
+        for (const dev of [...track.devices]) {
+          if (dev.kind !== "simpler") {
+            try {
+              await track.deleteDevice(dev);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+
+      let simpler = track.devices.find((d) => d.kind === "simpler");
+      if (!simpler) {
+        simpler = await track.insertDevice("Simpler", 0);
+      }
+      if (!simpler.replaceSample) {
+        throw new Error(`Device "${simpler.name}" does not support replaceSample`);
+      }
+      await simpler.replaceSample(samplePath);
+      return {
+        trackName: track.name,
+        deviceName: simpler.name,
+        sampleFilePath: samplePath,
+      };
+    },
+  },
+  {
+    name: "build_drum_kit_from_samples",
+    description: "Build a custom Drum Rack on a MIDI track populated with specific sample paths per pad note (e.g. kick=36, snare=38, hat=42).",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["track_id", "pads"],
+      properties: {
+        track_id: { type: "string" },
+        pads: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["note", "sample_path"],
+            properties: {
+              note: { type: "number" },
+              sample_path: { type: "string" },
+              label: { type: "string" },
+            },
+          },
+        },
+        replace_existing: { type: "boolean" },
+      },
+    },
+    execute: async (args, ctx) => {
+      const track = ctx.host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
+      if (!Array.isArray(args.pads) || args.pads.length === 0) {
+        throw new Error("pads must be a non-empty array");
+      }
+
+      await captureSessionSnapshot(ctx.host, ctx.snapshots, "mcp:build_drum_kit", `Before building custom kit on "${track.name}"`);
+      if (args.replace_existing !== false) {
+        for (const dev of [...track.devices]) {
+          if (dev.kind === "drum_rack") continue;
+          try {
+            await track.deleteDevice(dev);
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      const kitsInput = (args.pads as Array<{ note: number; sample_path: string; label?: string }>).map((p) => ({
+        note: Math.round(Number(p.note)),
+        samplePath: String(p.sample_path),
+        label: p.label?.trim() || path.basename(String(p.sample_path)).replace(/\.[^.]+$/, ""),
+      }));
+      const lines = await buildPadsIntoRack(track, kitsInput);
+      return { padCount: kitsInput.length, results: logLinesSafe(lines), padMap: readDrumPadMap(track) };
+    },
+  },
+  {
+    name: "list_installed_plugins",
+    description: "List installed 3rd-party VST3 and Audio Unit (AU) plugins from the local library index (and live CadenceOSC browser if connected).",
+    readOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string" },
+        format: { type: "string", enum: ["vst3", "au"] },
+        limit: { type: "number" },
+      },
+    },
+    execute: async (args, ctx) => {
+      const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
+      const idx = loadLibraryIndex(storageDir);
+      const matches = searchPlugins(
+        idx,
+        typeof args.query === "string" ? args.query : "",
+        args.format === "vst3" || args.format === "au" ? args.format : undefined,
+        Number(args.limit ?? 50),
+      );
+      let browserPlugins: string[] | null = null;
+      if (ctx.osc?.isEnabled()) {
+        try {
+          browserPlugins = await ctx.osc.listBrowserItems(
+            "plugins",
+            typeof args.query === "string" ? args.query : "",
+            Number(args.limit ?? 30),
+            1200,
+          );
+        } catch {
+          browserPlugins = null;
+        }
+      }
+      return {
+        indexedPlugins: matches,
+        liveBrowserPlugins: browserPlugins,
+        note: "Loading 3rd-party VST3/AU plugins into Ableton requires CadenceOSC sidecar (`cadence sidecar install && cadence config set --osc-enabled true`).",
+      };
+    },
+  },
+  {
+    name: "load_plugin_or_preset",
+    description: "Load a 3rd-party VST3/AU plugin, Ableton .adg/.adv preset, or native Live device onto a track (uses CadenceOSC Live Browser when enabled, or native insertDevice fallback).",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["track_id", "query"],
+      properties: {
+        track_id: { type: "string" },
+        query: { type: "string" },
+        category: {
+          type: "string",
+          enum: ["all", "plugins", "drums", "instruments", "audio_effects", "midi_effects", "samples", "user_library", "packs"],
+        },
+      },
+    },
+    execute: async (args, ctx) => {
+      const allTracks = [...ctx.host.song.tracks, ...ctx.host.song.returnTracks, ctx.host.song.mainTrack];
+      const track = allTracks.find((t) => t.handleId === String(args.track_id));
+      if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      const query = String(args.query ?? "").trim();
+      if (!query) throw new Error("query is required");
+
+      const regularIdx = ctx.host.song.tracks.findIndex((t) => t.handleId === track.handleId);
+      if (ctx.osc?.isEnabled() && regularIdx >= 0) {
+        const res = await ctx.osc.loadBrowserItem(
+          regularIdx,
+          query,
+          typeof args.category === "string" ? args.category : "all",
+        );
+        if (res.ok) return { loadedVia: "CadenceOSC", loadedName: res.loadedName };
+      }
+
+      const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
+      const idx = loadLibraryIndex(storageDir);
+      const exactPlugin = searchPlugins(idx, query, undefined, 5).filter(
+        (p) => p.name.toLowerCase() === query.toLowerCase(),
+      );
+      if (args.category === "plugins" || exactPlugin.length > 0) {
+        const hints = (exactPlugin.length ? exactPlugin : searchPlugins(idx, query, undefined, 5)).map(
+          (p) => `${p.name} (${p.format})`,
+        );
+        throw new Error(
+          `3rd-party plugin "${query}" cannot be loaded natively by Live SDK 1.0 ` +
+            (hints.length ? `(found: ${hints.join(", ")}). ` : "") +
+            `Run \`cadence sidecar install && cadence config set --osc-enabled true\` and select CadenceOSC in Live Preferences -> MIDI -> Control Surface.`,
+        );
+      }
+
+      // Native Live device fallback
+      try {
+        const dev = await track.insertDevice(query, track.devices.length);
+        return { loadedVia: "NativeSDK", handleId: dev.handleId, loadedName: dev.name };
+      } catch {
+        const pluginHints = searchPlugins(idx, query, undefined, 5).map((p) => `${p.name} (${p.format})`);
+        throw new Error(
+          `Could not load "${query}" natively (Live SDK 1.0 cannot load 3rd-party VST3/AU plugins or Browser presets directly). ` +
+            (pluginHints.length ? `Found matching local plugins: ${pluginHints.join(", ")}. ` : "") +
+            `Run \`cadence sidecar install && cadence config set --osc-enabled true\` and select CadenceOSC in Live Preferences -> MIDI -> Control Surface.`,
+        );
+      }
     },
   },
 ];
+
+function logLinesSafe(lines: string[]): string[] {
+  return lines.slice(0, 64);
+}
 
 // Validate safe path export in case future callers pass relative paths cleanly
 void fs;

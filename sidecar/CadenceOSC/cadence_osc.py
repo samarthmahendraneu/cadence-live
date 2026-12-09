@@ -107,17 +107,57 @@ class CadenceOSC(ControlSurface):
             self.log_message("[CadenceOSC] Error: %s" % str(exc))
         self.schedule_message(1, self._poll_udp)
 
-    def _search_browser(self, item, needle, depth=0):
-        if depth > 4:
+    def _browser_roots(self, category):
+        browser = self.application().browser
+        cat = (category or "all").strip().lower()
+        mapping = {
+            "plugins": [browser.plugins],
+            "drums": [browser.drums],
+            "instruments": [browser.instruments],
+            "audio_effects": [browser.audio_effects],
+            "midi_effects": [browser.midi_effects],
+            "samples": [browser.samples],
+            "user_library": [browser.user_library],
+            "packs": [browser.packs],
+        }
+        if cat in mapping:
+            return mapping[cat]
+        return [
+            browser.drums,
+            browser.instruments,
+            browser.plugins,
+            browser.audio_effects,
+            browser.midi_effects,
+            browser.samples,
+            browser.user_library,
+            browser.packs,
+        ]
+
+    def _search_browser(self, item, needle, depth=0, max_depth=6):
+        if depth > max_depth or item is None:
             return None
         name = (getattr(item, "name", "") or "").lower()
-        if needle in name and getattr(item, "is_loadable", False):
+        if getattr(item, "is_loadable", False) and needle in name:
             return item
         for child in getattr(item, "children", []):
-            found = self._search_browser(child, needle, depth + 1)
+            found = self._search_browser(child, needle, depth + 1, max_depth)
             if found is not None:
                 return found
         return None
+
+    def _collect_browser(self, item, needle, results, limit, depth=0, max_depth=5):
+        if len(results) >= limit or depth > max_depth or item is None:
+            return
+        name = getattr(item, "name", "") or ""
+        if getattr(item, "is_loadable", False):
+            if not needle or needle in name.lower():
+                results.append(name)
+                if len(results) >= limit:
+                    return
+        for child in getattr(item, "children", []):
+            self._collect_browser(child, needle, results, limit, depth + 1, max_depth)
+            if len(results) >= limit:
+                return
 
     def _dispatch(self, addr, args):
         song = self.song()
@@ -180,11 +220,12 @@ class CadenceOSC(ControlSurface):
         elif addr == "/cadence/browser/load" and len(args) >= 2:
             ti = int(args[0])
             needle = str(args[1]).strip().lower()
-            song.view.selected_track = song.tracks[ti]
+            category = str(args[2]).strip().lower() if len(args) >= 3 else "all"
+            if 0 <= ti < len(song.tracks):
+                song.view.selected_track = song.tracks[ti]
             browser = self.application().browser
-            roots = [browser.instruments, browser.audio_effects, browser.midi_effects, browser.plugins, browser.user_library]
             match = None
-            for r in roots:
+            for r in self._browser_roots(category):
                 match = self._search_browser(r, needle)
                 if match is not None:
                     break
@@ -193,3 +234,13 @@ class CadenceOSC(ControlSurface):
                 self._reply("/cadence/browser/load", [1, match.name])
             else:
                 self._reply("/cadence/browser/load", [0, ""])
+        elif addr == "/cadence/browser/list":
+            category = str(args[0]).strip().lower() if len(args) >= 1 else "plugins"
+            needle = str(args[1]).strip().lower() if len(args) >= 2 else ""
+            limit = max(1, min(60, int(args[2]) if len(args) >= 3 else 25))
+            results = []
+            for r in self._browser_roots(category):
+                self._collect_browser(r, needle, results, limit)
+                if len(results) >= limit:
+                    break
+            self._reply("/cadence/browser/list", results)

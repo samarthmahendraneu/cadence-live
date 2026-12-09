@@ -283,10 +283,10 @@ function wrapChain(c: RackDevice<"1.0.0">["chains"][number]): LiveChain {
       return c.devices.map(wrapDevice);
     },
     get receivingNote() {
-      return isDrum ? c.receivingNote : undefined;
+      return isDrum ? Number(c.receivingNote) : undefined;
     },
     set receivingNote(v: number | undefined) {
-      if (isDrum && v !== undefined) c.receivingNote = v;
+      if (isDrum && v !== undefined) c.receivingNote = Number(v);
     },
     insertDevice: async (name: string, index: number) => wrapDevice(await c.insertDevice(name, index)),
     deleteDevice: async (device: LiveDevice) => {
@@ -312,7 +312,15 @@ function wrapDevice(d: Device<"1.0.0">): LiveDevice {
       get chains() {
         return d.chains.map(wrapChain);
       },
-      insertChain: async (index: number) => wrapChain(await d.insertChain(index)),
+      insertChain: async (index: number) => {
+        const inserted = await d.insertChain(index);
+        // SDK insertChain returns Chain rather than DrumChain; look up the live DrumChain wrapper so receivingNote is writable!
+        const drumChain =
+          d.chains.find((ch) => hid(ch) === hid(inserted)) ??
+          d.chains[index] ??
+          inserted;
+        return wrapChain(drumChain);
+      },
     };
   }
   if (d instanceof RackDevice) {
@@ -330,7 +338,15 @@ function wrapDevice(d: Device<"1.0.0">): LiveDevice {
       get chains() {
         return d.chains.map(wrapChain);
       },
-      insertChain: async (index: number) => wrapChain(await d.insertChain(index)),
+      insertChain: async (index: number) => {
+        const inserted = await d.insertChain(index);
+        // SDK insertChain returns Chain rather than DrumChain; look up the live DrumChain wrapper so receivingNote is writable!
+        const drumChain =
+          d.chains.find((ch) => hid(ch) === hid(inserted)) ??
+          d.chains[index] ??
+          inserted;
+        return wrapChain(drumChain);
+      },
     };
   }
   if (d instanceof Simpler) {

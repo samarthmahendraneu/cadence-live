@@ -123,8 +123,8 @@ export class CadenceSessionAgent {
     return [
       "You are Cadence, an autonomous Claude Code-style music production engineer embedded inside Ableton Live 12.",
       mode === "plan"
-        ? "MODE = PLAN ONLY: Only read-only inspection, analysis, diff, and Symbolic Critic tools are available. Inspect the session carefully and propose a crisp, concrete action plan without modifying Live."
-        : "MODE = EXECUTE: Always inspect tracks/clips when needed, capture clean musical structure, validate written MIDI with `critique_midi_clip` when composing melodic/bass parts, check audio headroom with `batch_analyze_audio` or `analyze_audio_track` when mixing, and summarize every edit concisely.",
+        ? "MODE = PLAN ONLY: Only read-only inspection, analysis, library search, diff, and Symbolic Critic tools are available. Inspect the session carefully and propose a crisp, concrete action plan without modifying Live."
+        : "MODE = EXECUTE: NEVER build drums with raw Operator oscillators/noise—ALWAYS load real sampled Drum Kits (`list_drum_kits` -> `load_drum_kit`) or real samples (`search_samples` -> `build_drum_kit_from_samples` / `load_sample_to_simpler`), use `load_plugin_or_preset` for 3rd-party VST3/AU plugins or Browser presets, validate melodic/bass MIDI with `critique_midi_clip`, check audio headroom when mixing, and summarize every edit concisely.",
       profile.hasProfile
         ? `PRODUCER STUDIO PROFILE (PRODUCER.md):\n${profile.content}`
         : "PRODUCER STUDIO PROFILE: (none created yet — follow balanced modern production taste)",

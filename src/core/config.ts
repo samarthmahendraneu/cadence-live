@@ -39,6 +39,7 @@ export interface CadenceConfig {
   oscSendPort: number;
   oscReceivePort: number;
   localCompact: boolean;
+  extraSampleDirs: string[];
   logLevel: LogLevel;
 }
 
@@ -122,6 +123,7 @@ export function createDefaultConfig(): CadenceConfig {
     oscSendPort: 11000,
     oscReceivePort: 11001,
     localCompact: false,
+    extraSampleDirs: [],
     logLevel: "info",
   };
 }
@@ -229,6 +231,9 @@ export class ConfigManager {
       oscSendPort: clampInt(persisted.oscSendPort, 1, 65535, defaults.oscSendPort),
       oscReceivePort: clampInt(persisted.oscReceivePort, 1, 65535, defaults.oscReceivePort),
       localCompact: parseBool(persisted.localCompact, defaults.localCompact),
+      extraSampleDirs: Array.isArray(persisted.extraSampleDirs)
+        ? persisted.extraSampleDirs.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        : [],
       logLevel: isLogLevel(persisted.logLevel) ? persisted.logLevel : defaults.logLevel,
     };
 
@@ -293,6 +298,9 @@ export class ConfigManager {
         oscSendPort: clampInt(env.CADENCE_OSC_SEND_PORT, 1, 65535, p.oscSendPort),
         oscReceivePort: clampInt(env.CADENCE_OSC_RECEIVE_PORT, 1, 65535, p.oscReceivePort),
         localCompact: parseBool(env.CADENCE_LOCAL_COMPACT, p.localCompact),
+        extraSampleDirs: env.CADENCE_EXTRA_SAMPLE_DIRS
+          ? env.CADENCE_EXTRA_SAMPLE_DIRS.split(",").map((s) => s.trim()).filter(Boolean)
+          : p.extraSampleDirs,
         logLevel: isLogLevel(env.CADENCE_LOG_LEVEL) ? env.CADENCE_LOG_LEVEL : p.logLevel,
       },
     };
@@ -372,6 +380,9 @@ export class ConfigManager {
       oscSendPort: patch.oscSendPort !== undefined ? Math.round(patch.oscSendPort) : current.oscSendPort,
       oscReceivePort: patch.oscReceivePort !== undefined ? Math.round(patch.oscReceivePort) : current.oscReceivePort,
       localCompact: patch.localCompact !== undefined ? Boolean(patch.localCompact) : current.localCompact,
+      extraSampleDirs: Array.isArray(patch.extraSampleDirs)
+        ? patch.extraSampleDirs.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        : current.extraSampleDirs,
       logLevel: isLogLevel(patch.logLevel) ? patch.logLevel : current.logLevel,
     };
 
@@ -433,6 +444,7 @@ export function sanitizeConfigForDisplay(config: CadenceConfig): Record<string, 
     oscSendPort: config.oscSendPort,
     oscReceivePort: config.oscReceivePort,
     localCompact: config.localCompact,
+    extraSampleDirs: config.extraSampleDirs,
     logLevel: config.logLevel,
   };
 }

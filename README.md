@@ -17,6 +17,7 @@ To push Cadence as close as technically possible to an autonomous **Claude Code 
 - **Expressive Musicality & Symbolic Music Critic:** Live 12 per-note `probability`, `velocityDeviation`, and `releaseVelocity`; **MPC swing (`50–75%`)**, per-role Dilla `push_pull_ms` timing offsets, multi-bar polymetric `cycle_bars`, **subtractive `variation_bars` (`mute_roles` / `mode: replace`)**, legato `slideMode` 808 glides, `allowBorrowedChords`, and a deterministic **Symbolic Music Critic** (`critique_midi_clip`).
 - **Complete Session View, SMF Format 1 & Mix A/B:** Full `clipSlots`/`scenes` MCP tools and snapshot restore, multi-track **SMF Format 1** `.mid` import/export (preserving cue markers `FF 06` and CCs), `cadence midi export-pack`, and instant **Mixer + FX A/B toggle**.
 - **Optional Zero-Dep UDP OSC Sidecar (`CadenceOSC`):** Pure-Node OSC 1.0 UDP client (`127.0.0.1:11000/11001`) + bundled `sidecar/CadenceOSC` Live 12 Control Surface (`cadence sidecar install`) unlocking real transport play/stop/loop/playhead, clip/scene launching, clip automation breakpoints, and Live Browser preset/VST search.
+- **Sampled Drum Kits, Simpler Samples & 3rd-Party VST3/AU Indexer (`cadence library scan`):** Scans Ableton Core Library `.adg` Drum Kits, WAV/AIF/FLAC samples (Core Library, User Library, Factory Packs, Splice, custom dirs), and installed `.vst3`/`.component` plugins into a sandbox-accessible `library-index.json` so Cadence builds real sampled `Drum Rack` kits, loads one-shots/808s into `Simpler`, and loads 3rd-party VST3/AU plugins via `CadenceOSC`.
 
 ---
 
@@ -66,6 +67,9 @@ npm run build
 
 # Check environment, config, OSC sidecar status & Ableton paths
 node dist/cli.mjs doctor
+
+# Index Ableton Core/User/Splice samples, Drum Kits & VST3/AU plugins
+node dist/cli.mjs library scan
 
 # Launch interactive Claude Code-style terminal chat (or pass --demo for offline testing)
 node dist/cli.mjs chat --demo

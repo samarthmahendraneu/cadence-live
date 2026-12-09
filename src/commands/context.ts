@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ConfigManager, sanitizeConfigForDisplay, type CadenceConfig } from "../core/config.js";
+import { loadLibraryIndex, searchDrumKits, searchSamples } from "../core/library/indexer.js";
 import { redactSecrets, safeFetchText, writeFileAtomic } from "../core/security.js";
 import { SkillRegistry } from "../core/skills/registry.js";
 import { SnapshotStore } from "../core/snapshots/store.js";
@@ -565,21 +566,35 @@ export function makeDeviceAgentTools(
 export function makeDrumKitAgentTools(
   track: LiveTrack,
   update: (label: string) => Promise<void> | void,
+  storageDir?: string,
 ): AgentTool[] {
+  const resolveIdx = () =>
+    storageDir ? loadLibraryIndex(storageDir) : null;
+
   return [
     {
       def: {
         type: "function",
         function: {
           name: "list_drum_kits",
-          description: "List Live Core Library Drum Rack presets by category.",
+          description: "List Live Core Library & User Library Drum Rack presets by category.",
           strict: true,
           parameters: { type: "object", additionalProperties: false, required: [], properties: {} },
         },
       },
       handler: async () => {
+        const idx = resolveIdx();
+        if (idx && idx.kits.length > 0) {
+          const byCat = new Map<string, string[]>();
+          for (const k of idx.kits) {
+            const arr = byCat.get(k.category) ?? [];
+            arr.push(k.name);
+            byCat.set(k.category, arr);
+          }
+          return [...byCat.entries()].map(([cat, names]) => `${cat}: ${names.join(", ")}`).join("\n");
+        }
         const root = getDrumKitsDir();
-        if (!root) return "Core Library drum kits not found on this machine.";
+        if (!root) return "Core Library drum kits not found. Run `cadence library scan` to index samples & kits.";
         const lines: string[] = [];
         for (const cat of fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory())) {
           const kits = fs.readdirSync(path.join(root, cat.name)).filter((f) => f.endsWith(".adg"));
@@ -606,9 +621,20 @@ export function makeDrumKitAgentTools(
       },
       handler: async (args) => {
         const kitName = String(args.kit_name ?? "").trim().toLowerCase().replace(/\.adg$/, "");
+        const idx = resolveIdx();
+        if (idx && idx.kits.length > 0) {
+          const match =
+            idx.kits.find((k) => k.name.toLowerCase() === kitName || k.slug === kitName) ??
+            searchDrumKits(idx, kitName, 1)[0];
+          if (match) {
+            await update(`Loading kit "${match.name}"…`);
+            const lines = await buildPadsIntoRack(track, match.pads, (l) => void update(l));
+            return [...lines, "", readDrumPadMap(track)].join("\n");
+          }
+        }
         const root = getDrumKitsDir();
         const coreLib = getCoreLibraryDir();
-        if (!root || !coreLib) return "Core Library not found on this machine.";
+        if (!root || !coreLib) return `Kit "${args.kit_name}" not found.`;
         let kitPath: string | null = null;
         for (const cat of fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory())) {
           const hit = fs.readdirSync(path.join(root, cat.name))
@@ -631,7 +657,7 @@ export function makeDrumKitAgentTools(
         type: "function",
         function: {
           name: "list_drum_samples",
-          description: "List Core Library one-shot drum samples in a category.",
+          description: "List Core Library & User Library one-shot drum samples in a category (kick, snare, hihat, clap, rim, tom, cymbal, 808, perc).",
           strict: true,
           parameters: {
             type: "object",
@@ -642,15 +668,21 @@ export function makeDrumKitAgentTools(
         },
       },
       handler: async (args) => {
+        const idx = resolveIdx();
+        const cat = String(args.category ?? "").trim().toLowerCase();
+        const filter = String(args.filter ?? "").trim();
+        if (idx && idx.samples.length > 0) {
+          const matches = searchSamples(idx, filter, cat || "all", 60);
+          return matches.map((m) => `${m.name} (${m.path})`).join("\n") || "No matching samples.";
+        }
         const root = getCoreDrumSamplesDir();
-        if (!root) return "Core Library drum samples not found on this machine.";
+        if (!root) return "Core Library drum samples not found. Run `cadence library scan`.";
         const dirs = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory());
-        const dir = dirs.find((d) => d.name.toLowerCase() === String(args.category ?? "").trim().toLowerCase());
+        const dir = dirs.find((d) => d.name.toLowerCase() === cat);
         if (!dir) return `Unknown category. Available: ${dirs.map((d) => d.name).join(", ")}`;
-        const filter = String(args.filter ?? "").toLowerCase();
         const files = fs.readdirSync(path.join(root, dir.name))
           .filter((f) => /\.(wav|aif|aiff|flac)$/i.test(f))
-          .filter((f) => !filter || f.toLowerCase().includes(filter));
+          .filter((f) => !filter || f.toLowerCase().includes(filter.toLowerCase()));
         return files.slice(0, 60).join("\n") || "No matching samples.";
       },
     },
@@ -659,7 +691,7 @@ export function makeDrumKitAgentTools(
         type: "function",
         function: {
           name: "create_drum_kit",
-          description: "Build a custom Drum Rack from Core Library samples.",
+          description: "Build a custom Drum Rack from indexed WAV/AIF sample paths or filenames.",
           strict: true,
           parameters: {
             type: "object",
@@ -684,22 +716,39 @@ export function makeDrumKitAgentTools(
         },
       },
       handler: async (args) => {
-        const root = getCoreDrumSamplesDir();
-        if (!root) return "Core Library drum samples not found.";
+        const idx = resolveIdx();
         const inputPads = args.pads as Array<{ receiving_note: number; category: string; sample_file: string }>;
         const resolved: KitPad[] = [];
-        for (const p of inputPads) {
-          const dirs = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory());
-          const catDir = dirs.find((d) => d.name.toLowerCase() === p.category.trim().toLowerCase());
-          if (!catDir) continue;
-          const files = fs.readdirSync(path.join(root, catDir.name));
-          const hit = files.find((f) => f.toLowerCase() === p.sample_file.trim().toLowerCase());
-          if (hit) {
-            resolved.push({
-              note: p.receiving_note,
-              samplePath: path.join(root, catDir.name, hit),
-              label: hit.replace(/\.[^.]+$/, ""),
-            });
+
+        if (idx && idx.samples.length > 0) {
+          for (const p of inputPads) {
+            const target = p.sample_file.trim();
+            if (path.isAbsolute(target)) {
+              resolved.push({ note: p.receiving_note, samplePath: target, label: path.basename(target).replace(/\.[^.]+$/, "") });
+              continue;
+            }
+            const hit = searchSamples(idx, target.replace(/\.[^.]+$/, ""), p.category.trim().toLowerCase(), 1)[0]
+              ?? searchSamples(idx, target.replace(/\.[^.]+$/, ""), "all", 1)[0];
+            if (hit) {
+              resolved.push({ note: p.receiving_note, samplePath: hit.path, label: hit.name });
+            }
+          }
+        } else {
+          const root = getCoreDrumSamplesDir();
+          if (!root) return "Core Library drum samples not found.";
+          for (const p of inputPads) {
+            const dirs = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory());
+            const catDir = dirs.find((d) => d.name.toLowerCase() === p.category.trim().toLowerCase());
+            if (!catDir) continue;
+            const files = fs.readdirSync(path.join(root, catDir.name));
+            const hit = files.find((f) => f.toLowerCase() === p.sample_file.trim().toLowerCase());
+            if (hit) {
+              resolved.push({
+                note: p.receiving_note,
+                samplePath: path.join(root, catDir.name, hit),
+                label: hit.replace(/\.[^.]+$/, ""),
+              });
+            }
           }
         }
         const lines = await buildPadsIntoRack(track, resolved, (l) => void update(l));

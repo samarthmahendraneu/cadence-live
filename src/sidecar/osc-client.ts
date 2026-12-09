@@ -301,11 +301,12 @@ export class AbletonOscSidecar {
   async loadBrowserItem(
     trackIndex: number,
     query: string,
-    timeoutMs = 2000,
+    category = "all",
+    timeoutMs = 2500,
   ): Promise<{ ok: boolean; loadedName: string }> {
     const reply = await this.request(
       "/cadence/browser/load",
-      [Math.max(0, Math.round(trackIndex)), query],
+      [Math.max(0, Math.round(trackIndex)), query, category],
       "/cadence/browser/load",
       timeoutMs,
     );
@@ -313,6 +314,21 @@ export class AbletonOscSidecar {
       ok: Boolean(reply[0] ?? false),
       loadedName: String(reply[1] ?? ""),
     };
+  }
+
+  async listBrowserItems(
+    category = "plugins",
+    query = "",
+    limit = 30,
+    timeoutMs = 2500,
+  ): Promise<string[]> {
+    const reply = await this.request(
+      "/cadence/browser/list",
+      [category, query, Math.max(1, Math.min(60, Math.round(limit)))],
+      "/cadence/browser/list",
+      timeoutMs,
+    );
+    return reply.map((v) => String(v));
   }
 
   close(): void {

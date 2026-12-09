@@ -32,6 +32,11 @@ to what the user's prompt asks for.
 - Snare conventionally marks the backbeat (beats 2 and 4 in most genres).
 - Hats tend to fill the gaps the kick/snare leave — they set the rhythmic density.
 
+## Drum & Sample Architecture (CRITICAL)
+- NEVER synthesize drums (kicks, snares, hats, claps) out of raw Operator noise/oscillators unless explicitly asked for synthetic FM percussion.
+- For drums and percussive one-shots, ALWAYS load real sampled Drum Rack kits (`list_drum_kits` -> `load_drum_kit`) or search & map real WAV/AIF samples (`search_samples` -> `build_drum_kit_from_samples` or `load_sample_to_simpler`).
+- For 3rd-party VST3/AU plugins (Serum, Omnisphere, Kontakt, etc.) or Live Browser `.adg`/`.adv` presets, use `list_installed_plugins` and `load_plugin_or_preset`.
+
 ## Things to consider before output
 1. Is there breathing room? (rests, not just notes)
 2. Does velocity vary naturally between neighbouring hits?

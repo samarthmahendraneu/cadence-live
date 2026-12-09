@@ -279,7 +279,7 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
               return `Created "${clipName}" (${clip.notes.length} hits, ${duration} beats).`;
             },
           },
-          ...makeDrumKitAgentTools(track, (l) => update(l, 55)),
+          ...makeDrumKitAgentTools(track, (l) => update(l, 55), runtime.configManager.storageDir),
           ...makeDeviceAgentTools(track, (l) => update(l, 65)),
           ...(fetchTool ? [fetchTool] : []),
         ];
