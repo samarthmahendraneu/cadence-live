@@ -236,6 +236,67 @@ test("DrumRack.insertChain sets receivingNote per pad and MCP sample/kit/plugin 
       executeMcpTool("create_audio_clip", { track_id: bassTrack.handleId, file_path: fxWav, start_beat: 0 }, ctx),
       /Audio track .* not found/,
     );
+
+    // In-place edit & cleanup tools: edit_midi_clip, delete_clip, clear_track_clips, delete_cue_point, delete_track
+    const createdClip = (await executeMcpTool(
+      "create_midi_clip",
+      {
+        track_id: bassTrack.handleId,
+        name: "Old Bass",
+        start_beat: 0,
+        duration_beats: 4,
+        notes: [{ pitch: 36, startTime: 0, duration: 1, velocity: 90 }],
+        validate_scale: false,
+      },
+      ctx,
+    )) as { handleId: string };
+    const editedClip = (await executeMcpTool(
+      "edit_midi_clip",
+      {
+        track_id: bassTrack.handleId,
+        clip_id: createdClip.handleId,
+        name: "Updated Bass",
+        notes: [
+          { pitch: 36, startTime: 0, duration: 1, velocity: 100 },
+          { pitch: 43, startTime: 2, duration: 1, velocity: 95 },
+        ],
+        validate_scale: false,
+      },
+      ctx,
+    )) as { name: string; noteCount: number };
+    assert.equal(editedClip.name, "Updated Bass");
+    assert.equal(editedClip.noteCount, 2);
+
+    const cueCreated = (await executeMcpTool("create_cue_point", { time_beats: 16, name: "Temp Cue" }, ctx)) as {
+      handleId: string;
+    };
+    const cueDeleted = (await executeMcpTool("delete_cue_point", { cue_point_id: cueCreated.handleId }, ctx)) as {
+      deleted: boolean;
+      name: string;
+    };
+    assert.equal(cueDeleted.deleted, true);
+    assert.equal(cueDeleted.name, "Temp Cue");
+
+    const delClip = (await executeMcpTool(
+      "delete_clip",
+      { track_id: bassTrack.handleId, clip_id: createdClip.handleId },
+      ctx,
+    )) as { deleted: boolean };
+    assert.equal(delClip.deleted, true);
+
+    const cleared = (await executeMcpTool("clear_track_clips", { track_id: fxTrack.handleId }, ctx)) as {
+      cleared: boolean;
+      remainingClips: number;
+    };
+    assert.equal(cleared.cleared, true);
+    assert.equal(cleared.remainingClips, 0);
+
+    const delTrack = (await executeMcpTool("delete_track", { track_id: fxTrack.handleId }, ctx)) as {
+      deleted: boolean;
+      name: string;
+    };
+    assert.equal(delTrack.deleted, true);
+    assert.equal(delTrack.name, "FX Risers");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

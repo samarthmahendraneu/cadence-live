@@ -129,9 +129,10 @@ export function critiqueMidiClip(input: MidiCritiqueInput): MidiCritiqueReport {
         const sEnd = sib.startTime + sib.duration;
         const overlaps = note.startTime < sEnd - 0.05 && nEnd > sib.startTime + 0.05;
         if (!overlaps) continue;
-        const pcDiff = Math.abs((((note.pitch - sib.pitch) % 12) + 12) % 12);
-        // Minor 2nd (1 or 11 semitones) clash across different tracks
-        if (pcDiff === 1 || pcDiff === 11) {
+        const absDiff = Math.abs(Math.round(note.pitch) - Math.round(sib.pitch));
+        // True tight minor-2nd (1 semitone) or harsh minor-9th (13 semitones) clash across tracks;
+        // do not false-positive on lush octave-separated Major 7ths (11 / 23 semitones) in Jazz/Neo-Soul.
+        if (absDiff === 1 || absDiff === 13) {
           harmonicClashCount++;
           break;
         }

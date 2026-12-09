@@ -674,6 +674,26 @@ const TOOLS: McpToolSpec[] = [
     },
   },
   {
+    name: "delete_track",
+    description: "Delete a regular or return track from the Live Set (captures a rollback snapshot first).",
+    readOnly: false,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      required: ["track_id"],
+      properties: { track_id: { type: "string" } },
+    },
+    execute: async (args, { host, snapshots }) => {
+      const targetId = String(args.track_id);
+      const track = [...host.song.tracks, ...host.song.returnTracks].find((t) => t.handleId === targetId);
+      if (!track) throw new Error(`Deletable track "${targetId}" not found`);
+      const deletedName = track.name;
+      await captureSessionSnapshot(host, snapshots, "mcp:delete_track", `Before deleting track "${deletedName}"`);
+      await host.song.deleteTrack(track);
+      return { deleted: true, trackId: targetId, name: deletedName };
+    },
+  },
+  {
     name: "create_midi_clip",
     description: "Create an Arrangement MIDI clip on a MIDI track with validated notes (supports probability, velocityDeviation, slide_mode, allow_borrowed_chords).",
     readOnly: false,
@@ -729,6 +749,112 @@ const TOOLS: McpToolSpec[] = [
       clip.notes = finalNotes;
       clip.color = clipColorForTrack(track.name, drum);
       return { handleId: clip.handleId, name: clip.name, noteCount: clip.notes.length };
+    },
+  },
+  {
+    name: "edit_midi_clip",
+    description: "Edit an existing Arrangement MIDI clip in-place (rename, mute/unmute, or replace its MIDI notes without creating duplicate tracks/clips).",
+    readOnly: false,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      required: ["track_id", "clip_id"],
+      properties: {
+        track_id: { type: "string" },
+        clip_id: { type: "string" },
+        name: { type: "string" },
+        muted: { type: "boolean" },
+        notes: { type: "array", items: MIDI_NOTE_ITEM_SCHEMA },
+        validate_scale: { type: "boolean" },
+        slide_mode: { type: "boolean" },
+        allow_borrowed_chords: { type: "boolean" },
+      },
+    },
+    execute: async (args, { host, snapshots }) => {
+      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
+      const clip = track.arrangementClips.find((c) => c.handleId === String(args.clip_id));
+      if (!clip || clip.kind !== "midi") throw new Error(`Arrangement MIDI clip "${args.clip_id}" not found`);
+      const midiClip = clip as LiveMidiClip;
+      await captureSessionSnapshot(host, snapshots, "mcp:edit_midi_clip", `Before editing "${midiClip.name}" on "${track.name}"`);
+
+      if (typeof args.name === "string" && args.name.trim()) midiClip.name = args.name.trim();
+      if (typeof args.muted === "boolean") midiClip.muted = args.muted;
+      if (Array.isArray(args.notes)) {
+        const drum = isDrumTrack(track);
+        const role = inferTrackRole(track.name, drum);
+        midiClip.notes =
+          drum || args.validate_scale === false
+            ? (args.notes as MidiNote[])
+            : runMelodyValidators(args.notes as MidiNote[], {
+                scaleMode: host.song.scaleMode,
+                scaleName: host.song.scaleName,
+                rootNote: host.song.rootNote,
+                scaleIntervals: host.song.scaleIntervals,
+                timeSignature: getSongTimeSignature(host.song),
+                clipDuration: midiClip.duration,
+                role,
+                slideMode: Boolean(args.slide_mode),
+                allowBorrowedChords: Boolean(args.allow_borrowed_chords),
+                maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 16 : 8,
+              }).notes;
+      }
+      return {
+        handleId: midiClip.handleId,
+        name: midiClip.name,
+        noteCount: midiClip.notes.length,
+        muted: midiClip.muted,
+      };
+    },
+  },
+  {
+    name: "delete_clip",
+    description: "Delete a single Arrangement clip from a track (captures rollback snapshot first).",
+    readOnly: false,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      required: ["track_id", "clip_id"],
+      properties: { track_id: { type: "string" }, clip_id: { type: "string" } },
+    },
+    execute: async (args, { host, snapshots }) => {
+      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      const clip = track.arrangementClips.find((c) => c.handleId === String(args.clip_id));
+      if (!clip) throw new Error(`Clip "${args.clip_id}" not found`);
+      const name = clip.name;
+      await captureSessionSnapshot(host, snapshots, "mcp:delete_clip", `Before deleting clip "${name}"`);
+      await track.deleteClip(clip);
+      return { deleted: true, clipId: String(args.clip_id), name };
+    },
+  },
+  {
+    name: "clear_track_clips",
+    description: "Clear all Arrangement clips on a track (or within an optional start_beat..end_beat range).",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["track_id"],
+      properties: {
+        track_id: { type: "string" },
+        start_beat: { type: "number" },
+        end_beat: { type: "number" },
+      },
+    },
+    execute: async (args, { host, snapshots }) => {
+      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      await captureSessionSnapshot(host, snapshots, "mcp:clear_track_clips", `Before clearing clips on "${track.name}"`);
+      if (args.start_beat !== undefined && args.end_beat !== undefined) {
+        const s = Math.max(0, Number(args.start_beat));
+        const e = Math.max(s, Number(args.end_beat));
+        await track.clearClipsInRange(s, e);
+      } else {
+        for (const c of [...track.arrangementClips]) {
+          await track.deleteClip(c);
+        }
+      }
+      return { cleared: true, trackName: track.name, remainingClips: track.arrangementClips.length };
     },
   },
   {
@@ -1303,6 +1429,27 @@ const TOOLS: McpToolSpec[] = [
       const cp = await host.song.createCuePoint(Math.max(0, rawTime));
       cp.name = String(args.name ?? "");
       return { handleId: cp.handleId, name: cp.name, time: cp.time };
+    },
+  },
+  {
+    name: "delete_cue_point",
+    description: "Delete an Arrangement cue marker by cue_point_id or exact name.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      properties: { cue_point_id: { type: "string" }, name: { type: "string" } },
+    },
+    execute: async (args, { host, snapshots }) => {
+      const id = typeof args.cue_point_id === "string" ? args.cue_point_id : "";
+      const name = typeof args.name === "string" ? args.name.trim().toLowerCase() : "";
+      const cp = host.song.cuePoints.find(
+        (c) => (id && c.handleId === id) || (name && c.name.trim().toLowerCase() === name),
+      );
+      if (!cp) throw new Error(`Cue point not found (id="${id}", name="${name}")`);
+      const removedName = cp.name;
+      await captureSessionSnapshot(host, snapshots, "mcp:delete_cue_point", `Before deleting cue "${removedName}"`);
+      await host.song.deleteCuePoint(cp);
+      return { deleted: true, name: removedName };
     },
   },
   {
