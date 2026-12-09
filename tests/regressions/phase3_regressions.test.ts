@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
+import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as vm from "node:vm";
 import { handleMcpJsonRpc } from "../../src/bridge/mcp-handler.js";
 import { injectUiData, UI_TEMPLATES } from "../../src/commands/context.js";
 import { analyzeWavBuffer } from "../../src/core/audio/wav-analyzer.js";
@@ -231,4 +233,36 @@ test("P1 regression: built dist/cli.mjs handles preceding flags, rejects bad con
   assert.equal(failed, true);
 
   fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("Ableton ExtensionHost VM sandbox regression: dist/extension.cjs loads without global URL or TextEncoder", () => {
+  const entryPath = path.resolve("dist/extension.cjs");
+  const code = fs.readFileSync(entryPath, "utf8");
+  const sandboxRequire = createRequire(entryPath);
+
+  // Exact restricted global allowlist used by Ableton Live 12 ExtensionHostNodeModule.node
+  const context: Record<string, unknown> = {
+    require: sandboxRequire,
+    module: { exports: {} as Record<string, unknown> },
+    __dirname: path.dirname(entryPath),
+    __filename: entryPath,
+    console,
+    setInterval,
+    clearInterval,
+    setTimeout,
+    clearTimeout,
+    process,
+    Buffer,
+    AbortController,
+    AbortSignal,
+  };
+  vm.createContext(context);
+  vm.runInContext(code, context, { filename: entryPath });
+
+  const mod = context.module as { exports: { activate?: unknown } };
+  assert.equal(typeof mod.exports.activate, "function");
+  assert.equal(typeof context.URL, "function");
+  assert.equal(typeof context.TextEncoder, "function");
+  const parsed = vm.runInContext("new URL('https://api.openai.com/v1/chat/completions').hostname", context);
+  assert.equal(parsed, "api.openai.com");
 });

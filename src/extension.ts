@@ -1,4 +1,13 @@
+import { URL, URLSearchParams } from "node:url";
+import { TextDecoder, TextEncoder } from "node:util";
 import { initialize, type ActivationContext } from "@ableton-extensions/sdk";
+
+// Ableton Live's ExtensionHost runs modules inside vm.createContext without global URL/TextEncoder.
+const g = globalThis as Record<string, unknown>;
+if (typeof g.URL === "undefined") g.URL = URL;
+if (typeof g.URLSearchParams === "undefined") g.URLSearchParams = URLSearchParams;
+if (typeof g.TextEncoder === "undefined") g.TextEncoder = TextEncoder;
+if (typeof g.TextDecoder === "undefined") g.TextDecoder = TextDecoder;
 import { CadenceBridgeServer } from "./bridge/server.js";
 import { buildArrangementCommand, rearrangeArrangementCommand } from "./commands/arrangement.js";
 import { withErrorUI, type CommandRuntime } from "./commands/context.js";

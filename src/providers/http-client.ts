@@ -1,5 +1,6 @@
 import * as http from "node:http";
 import * as https from "node:https";
+import { URL } from "node:url";
 import { redactSecrets } from "../core/security.js";
 
 export interface HttpJsonOptions {

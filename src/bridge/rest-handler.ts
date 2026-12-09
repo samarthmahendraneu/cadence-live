@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import type { URLSearchParams } from "node:url";
 import { CadenceSessionAgent, type AgentMode } from "../agent/session-agent.js";
 import {
   captureLightState,

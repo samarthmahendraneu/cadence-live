@@ -5,6 +5,7 @@ import * as http from "node:http";
 import * as https from "node:https";
 import * as net from "node:net";
 import * as path from "node:path";
+import { URL } from "node:url";
 
 // ─── IP & SSRF Guards ────────────────────────────────────────────────────────
 

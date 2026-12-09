@@ -1,6 +1,7 @@
 import * as http from "node:http";
 import type * as net from "node:net";
 import * as path from "node:path";
+import { URL } from "node:url";
 import type { CadenceSessionAgent } from "../agent/session-agent.js";
 import { FxChainStore } from "../core/chains/store.js";
 import {

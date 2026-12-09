@@ -1,6 +1,7 @@
 import * as http from "node:http";
 import * as https from "node:https";
 import * as readline from "node:readline";
+import { URL } from "node:url";
 
 export interface McpStdioOptions {
   url: string;
