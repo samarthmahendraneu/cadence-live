@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 390" width="920" height="390" role="img" aria-label="Cadence v2.0 Architecture Diagram">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#FF764D"/>
+    </marker>
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#00D1FF"/>
+    </marker>
+  </defs>
+
+  <rect width="920" height="390" rx="14" fill="#141416" stroke="#2c2e38" stroke-width="1.5"/>
+  <text x="26" y="34" fill="#f1f3f9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">Cadence v2.0 System Architecture</text>
+  <text x="26" y="52" fill="#8f96a8" font-family="ui-monospace, Menlo, monospace" font-size="11">Control Plane → Autonomous Studio Agent → Core DSP / Music / Library / Security Layers → LiveHost + Optional CadenceOSC</text>
+
+  <!-- Column 1: Clients -->
+  <rect x="24" y="74" width="196" height="292" rx="10" fill="#1b1d23" stroke="#2f3340"/>
+  <text x="38" y="98" fill="#00D1FF" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">1. CLIENTS &amp; UI</text>
+  <rect x="36" y="112" width="172" height="54" rx="7" fill="#131419" stroke="#292d38"/>
+  <text x="46" y="133" fill="#fff" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">In-DAW Modals</text>
+  <text x="46" y="150" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Track / Scene context menu</text>
+
+  <rect x="36" y="176" width="172" height="56" rx="7" fill="#131419" stroke="#292d38"/>
+  <text x="46" y="197" fill="#fff" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">Web Studio (/studio)</text>
+  <text x="46" y="214" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Non-blocking side-by-side UI</text>
+
+  <rect x="36" y="242" width="172" height="54" rx="7" fill="#131419" stroke="#292d38"/>
+  <text x="46" y="263" fill="#fff" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">cadence chat CLI/TUI</text>
+  <text x="46" y="280" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">/plan · /undo · --demo · doctor</text>
+
+  <rect x="36" y="306" width="172" height="48" rx="7" fill="#131419" stroke="#292d38"/>
+  <text x="46" y="326" fill="#fff" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">MCP Clients</text>
+  <text x="46" y="342" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Claude · Cursor · stdio / HTTP</text>
+
+  <!-- Column 2: Bridge & Auth -->
+  <rect x="248" y="74" width="184" height="292" rx="10" fill="#1b1d23" stroke="#2f3340"/>
+  <text x="262" y="98" fill="#FF764D" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">2. BRIDGE &amp; SECURITY</text>
+  <rect x="260" y="114" width="160" height="74" rx="7" fill="#131419" stroke="#5a362c"/>
+  <text x="270" y="135" fill="#ffd7c9" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">HTTP Loopback Server</text>
+  <text x="270" y="152" fill="#9aa1b2" font-family="ui-monospace, Menlo, monospace" font-size="10">127.0.0.1:38421 (opt-in)</text>
+  <text x="270" y="168" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">POST /mcp · /api/v1/*</text>
+
+  <rect x="260" y="198" width="160" height="76" rx="7" fill="#131419" stroke="#292d38"/>
+  <text x="270" y="219" fill="#fff" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">Fail-Closed Guards</text>
+  <text x="270" y="236" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Bearer cad_adm / cad_ro</text>
+  <text x="270" y="251" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• DNS-pinned SSRF fetch</text>
+  <text x="270" y="266" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Host / Origin / 120 rpm limit</text>
+
+  <rect x="260" y="284" width="160" height="70" rx="7" fill="#131419" stroke="#292d38"/>
+  <text x="270" y="305" fill="#fff" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">LLM Providers</text>
+  <text x="270" y="322" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">OpenAI (/chat + /responses)</text>
+  <text x="270" y="338" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Anthropic · Gemini · Ollama</text>
+
+  <!-- Column 3: Agent & Core Engine -->
+  <rect x="460" y="74" width="228" height="292" rx="10" fill="#1b1d23" stroke="#FF764D" stroke-width="1.2"/>
+  <text x="474" y="98" fill="#FF764D" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">3. AGENT &amp; CORE ENGINE</text>
+  <rect x="472" y="112" width="204" height="68" rx="7" fill="#131419" stroke="#292d38"/>
+  <text x="482" y="132" fill="#fff" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">CadenceSessionAgent</text>
+  <text x="482" y="148" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Plan vs Execute + Live Diff</text>
+  <text x="482" y="164" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• PRODUCER.md + Skills Cache</text>
+
+  <rect x="472" y="188" width="204" height="84" rx="7" fill="#131419" stroke="#292d38"/>
+  <text x="482" y="208" fill="#fff" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">Research, Library &amp; DSP</text>
+  <text x="482" y="225" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• research_music_style (Web)</text>
+  <text x="482" y="240" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Kits / Samples / VST3 Index</text>
+  <text x="482" y="255" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• LUFS · Key/Chords · WAV Slice</text>
+
+  <rect x="472" y="280" width="204" height="74" rx="7" fill="#131419" stroke="#292d38"/>
+  <text x="482" y="300" fill="#fff" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">MIDI &amp; State Safety</text>
+  <text x="482" y="317" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Swing / Dilla / Symbolic Critic</text>
+  <text x="482" y="332" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• SMF Fmt 1 · FX Chains · Mix A/B</text>
+  <text x="482" y="347" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Atomic Snapshots + Checksum</text>
+
+  <!-- Column 4: Ableton Live 12 Targets -->
+  <rect x="716" y="74" width="180" height="292" rx="10" fill="#1b1d23" stroke="#00D1FF"/>
+  <text x="730" y="98" fill="#4DFFBE" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">4. ABLETON LIVE 12</text>
+  <rect x="728" y="116" width="156" height="114" rx="7" fill="#131419" stroke="#292d38"/>
+  <text x="738" y="137" fill="#fff" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">LiveHost Adapter</text>
+  <text x="738" y="153" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9.5">Extensions SDK 1.0</text>
+  <text x="738" y="171" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Tracks / Clips / Cues</text>
+  <text x="738" y="187" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Drum Rack + Simpler</text>
+  <text x="738" y="203" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Devices &amp; Mixer</text>
+  <text x="738" y="219" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Pre-FX WAV Render</text>
+
+  <rect x="728" y="242" width="156" height="112" rx="7" fill="#131419" stroke="#2c444c"/>
+  <text x="738" y="263" fill="#00D1FF" font-family="ui-monospace, Menlo, monospace" font-size="11" font-weight="700">CadenceOSC (Opt-In)</text>
+  <text x="738" y="279" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9.5">Python 3 Remote Script</text>
+  <text x="738" y="297" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Play / Stop / Loop</text>
+  <text x="738" y="313" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Fire Clips &amp; Scenes</text>
+  <text x="738" y="329" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• Automation Ramps</text>
+  <text x="738" y="345" fill="#9aa1b2" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">• VST3 / .adg Browser</text>
+
+  <!-- Connector Arrows -->
+  <line x1="220" y1="204" x2="246" y2="204" stroke="#00D1FF" stroke-width="2" marker-end="url(#arrowCyan)"/>
+  <line x1="432" y1="150" x2="458" y2="150" stroke="#FF764D" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="688" y1="172" x2="714" y2="172" stroke="#FF764D" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="688" y1="296" x2="714" y2="296" stroke="#00D1FF" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrowCyan)"/>
+</svg>
