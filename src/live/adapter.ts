@@ -396,19 +396,28 @@ function wrapClip(c: Clip<"1.0.0">): LiveClip {
         c.looping = v;
       },
       get color() {
-        return c.color;
+        return Number(c.color);
       },
       set color(v: number) {
-        c.color = v;
+        c.color = Number(v);
       },
       get muted() {
-        return c.muted;
+        return Boolean(c.muted);
       },
       set muted(v: boolean) {
         c.muted = v;
       },
       get notes(): MidiNote[] {
-        return c.notes;
+        return c.notes.map((n) => ({
+          pitch: Number(n.pitch),
+          startTime: Number(n.startTime),
+          duration: Number(n.duration),
+          velocity: n.velocity !== undefined ? Number(n.velocity) : 90,
+          muted: Boolean(n.muted),
+          ...(n.probability !== undefined ? { probability: Number(n.probability) } : {}),
+          ...(n.velocityDeviation !== undefined ? { velocityDeviation: Number(n.velocityDeviation) } : {}),
+          ...(n.releaseVelocity !== undefined ? { releaseVelocity: Number(n.releaseVelocity) } : {}),
+        }));
       },
       set notes(v: MidiNote[]) {
         c.notes = v as NoteDescription[];
@@ -444,13 +453,13 @@ function wrapClip(c: Clip<"1.0.0">): LiveClip {
         c.looping = v;
       },
       get color() {
-        return c.color;
+        return Number(c.color);
       },
       set color(v: number) {
-        c.color = v;
+        c.color = Number(v);
       },
       get muted() {
-        return c.muted;
+        return Boolean(c.muted);
       },
       set muted(v: boolean) {
         c.muted = v;
@@ -494,13 +503,13 @@ function wrapClip(c: Clip<"1.0.0">): LiveClip {
       c.looping = v;
     },
     get color() {
-      return c.color;
+      return Number(c.color);
     },
     set color(v: number) {
-      c.color = v;
+      c.color = Number(v);
     },
     get muted() {
-      return c.muted;
+      return Boolean(c.muted);
     },
     set muted(v: boolean) {
       c.muted = v;
@@ -648,13 +657,13 @@ function wrapScene(s: Scene<"1.0.0">): LiveScene {
       s.name = v;
     },
     get tempo() {
-      return s.tempo;
+      return Number(s.tempo);
     },
     get signatureNumerator() {
-      return s.signatureNumerator;
+      return Number(s.signatureNumerator);
     },
     get signatureDenominator() {
-      return s.signatureDenominator;
+      return Number(s.signatureDenominator);
     },
   };
 }
@@ -706,16 +715,16 @@ export class RealLiveHost implements LiveHost {
         s.tempo = v;
       },
       get rootNote() {
-        return s.rootNote;
+        return Number(s.rootNote);
       },
       get scaleName() {
         return s.scaleName;
       },
       get scaleMode() {
-        return s.scaleMode;
+        return Boolean(s.scaleMode);
       },
       get scaleIntervals() {
-        return s.scaleIntervals;
+        return s.scaleIntervals.map(Number);
       },
       createAudioTrack: async () => wrapTrack(await s.createAudioTrack()),
       createMidiTrack: async () => wrapTrack(await s.createMidiTrack()),

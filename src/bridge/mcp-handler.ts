@@ -1484,7 +1484,12 @@ export async function handleMcpJsonRpc(
             jsonrpc: "2.0",
             id,
             result: {
-              content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify(result, (_k, v) => (typeof v === "bigint" ? Number(v) : v), 2),
+                },
+              ],
               isError: false,
             },
           },

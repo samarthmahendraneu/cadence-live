@@ -77,8 +77,12 @@ export interface SnapshotSummary {
   clipCount: number;
 }
 
+function jsonSafeReplacer(_key: string, value: unknown): unknown {
+  return typeof value === "bigint" ? Number(value) : value;
+}
+
 function computeSnapshotDigest(payload: Omit<SessionSnapshot, "sha256">): string {
-  return crypto.createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+  return crypto.createHash("sha256").update(JSON.stringify(payload, jsonSafeReplacer)).digest("hex");
 }
 
 export class SnapshotStore {
@@ -107,7 +111,7 @@ export class SnapshotStore {
     };
 
     const filePath = assertPathInside(this.snapshotsDir, `${id}.json`);
-    writeFileAtomic(filePath, JSON.stringify(full, null, 2) + "\n", 0o600);
+    writeFileAtomic(filePath, JSON.stringify(full, jsonSafeReplacer, 2) + "\n", 0o600);
     this.pruneOld();
     return full;
   }

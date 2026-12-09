@@ -338,7 +338,7 @@ export class CadenceBridgeServer {
     status: number,
     payload: unknown,
   ): void {
-    const json = JSON.stringify(payload);
+    const json = JSON.stringify(payload, (_k, v) => (typeof v === "bigint" ? Number(v) : v));
     res.writeHead(status, {
       ...this.corsHeaders(req),
       "Content-Type": "application/json",
