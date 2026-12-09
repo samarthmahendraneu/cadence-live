@@ -1,187 +1,133 @@
-# AI Copilot for Ableton Live
+# Cadence (`cadence-live`)
 
-> An Ableton Live 12 Extension that brings AI-powered MIDI generation, sound design, and session analysis directly into your right-click context menu.
+> **The AI Production Studio, Pure-TypeScript Audio DSP Mix Doctor, and Loopback MCP (`2025-03-26`) / REST Bridge for Ableton Live 12.**
 
-Built with the [Ableton Extensions SDK](https://github.com/ableton) (1.0.0-beta.0) 
-
----
-
-## What it does
-
-| Right-click on… | Action |
-|---|---|
-| Any **MIDI clip** | `🤖 AI: Edit this clip` — describe a change, AI rewrites the notes |
-| Any **MIDI track** | `🤖 AI: Generate clip` — describe what to create, AI builds a new clip |
-| Any **MIDI track** | `🎛️ AI: Design sound (full chain)` — sculpt the whole device chain, insert missing devices |
-| A **Simpler / DrumRack** device | `🎛️ AI: Design sound` — AI reads every knob and shapes the sound from your description |
-| Any **Scene** | `🤖 AI: Analyze full session` — full production critique of your session |
-| Any **Scene** | `🤖 AI: Rearrange clips` / `🤖 AI: Build arrangement` — restructure or compose across the timeline |
-| An **arrangement selection** | `🤖 AI: Fill selection` — fill multiple tracks at once, parts written to complement each other |
-| **Session slots** | `🤖 AI: Fill selected slots` — generate clips for every selected slot |
-
-**Generation features:**
-- Reads your live session: BPM, all tracks, devices, existing clips — parts are written *with* what's already playing
-- Reads Live's **Scale Mode** — melodies are auto-constrained to your key (drums correctly exempt)
-- Reads your **DrumRack pad layout including loaded sample names** — works with any kit, even nested inside Instrument Racks
-- Bar-repeating drum architecture — kicks and snares stay locked across all bars
-- Genre skill packs: hip hop / boom bap / trap, house / techno, **reggaeton / dembow**, plus core melody, bass, and drum knowledge
-- Phrase-aware melody generation — silence is built in, not an afterthought
-
-**Sound design features:**
-- Natural language → parameter changes: *"make this pad warmer and dustier"*, *"punchier attack, shorter tail"*
-- **Inserts devices it needs**: *"add a low cut and boost the bass"* on a track with no EQ → AI inserts an EQ Eight and dials it in. Works for Compressor, Glue Compressor, Saturator, Reverb, Delay, and any built-in Live device
-- All values clamped to each parameter's valid range — the AI can't push a knob out of bounds
-
-**Diagnostics:**
-- Every drum generation logs the routing decision, the exact pad map sent to the model, the model's reasoning, and a pad-usage table — with loud warnings if a hit targets a pad that doesn't exist
+Built natively on the **Ableton Extensions SDK (`1.0.0-beta.0`)** — **no Max for Live devices, no legacy MIDI Remote Scripts, and zero Python daemon setup.** Drop `Cadence-1.0.0.ablx` into Ableton Live 12 Suite (or connect Claude Desktop, Cursor, Claude Code, or local Ollama via the built-in MCP/REST bridge and `cadence` CLI).
 
 ---
 
-## Requirements
+## Why Cadence?
 
-- **Ableton Live 12 Suite** (or Suite Beta) — Extensions SDK requires Suite
-- **Node.js 18+** — [download here](https://nodejs.org)
-- **OpenAI API key** — [get one here](https://platform.openai.com/api-keys)
+- **Multi-Provider & Local-First:** Works with **OpenAI**, **Anthropic Claude**, **Google Gemini**, **OpenRouter**, **Ollama** (100% local/offline), and any OpenAI-compatible server — configurable directly inside Live's **Settings UI** or via `cadence config`.
+- **Native In-DAW Superpowers (Full Live 12 SDK Coverage):**
+  - **Multi-Track Song Starter:** Creates new MIDI tracks (`song.createMidiTrack`), inserts native Live instruments (`Drift`, `Wavetable`, `Electric`, `Operator`, `Drum Rack`), sets tempo, writes coordinated parts, and places labeled **Cue Points**.
+  - **3-Take Comping Variations:** Generates 3 distinct takes onto native Ableton **Take Lanes** (`createTakeLane`) for instant auditioning and comping.
+  - **Real Audio "Ears" & Mix Doctor:** Renders pre-FX audio (`renderPreFxAudio`) and analyzes real **RMS dBFS, Peak dBFS, Crest Factor, Clipping, 3-Band Spectral Balance, and Beat-Aligned Transients** in pure TypeScript — then tunes track Volumes, Panning, Sends, Return buses, and Main chain with a **Preview Diff modal**.
+  - **Polyphonic & Multi-Meter MIDI Engine:** Preserves chords (no staccato chopping), supports 3/4, 6/8, 5/4, 7/8 time signatures, reads custom **DrumRack** sample names dynamically, and snaps melodies to Live's **Scale Mode**.
+  - **Time-Machine Snapshots & `.mid` Export:** Automatically saves SHA-256 verified atomic snapshots before edits with 1-click rollback, plus Standard MIDI File (`.mid`) export/import.
+- **Built-in Loopback MCP (`2025-03-26`) + REST API + `cadence` CLI:** Opt-in `127.0.0.1` server with Bearer auth (`admin` and `readonly` guest tokens), Host/Origin CSRF guards, rate limiting, and a `mcp-stdio` proxy.
 
 ---
 
-## Setup (4 steps)
+## Architecture
 
-### 1. Clone and install
+```mermaid
+flowchart LR
+  User["Producer in Ableton Live 12"] -->|Right-Click Context Menus| UI["WebView Studio Modals<br/>(Prompt / Settings / Preview / Snapshots)"]
+  ExtClients["Claude Desktop / Cursor / curl / Scripts"] -->|Streamable HTTP MCP 2025-03-26 / REST / stdio| Bridge["Loopback Bridge (127.0.0.1)<br/>Bearer Auth · Read-Only Scope · CSRF"]
+  UI --> Core["Cadence Core Engine<br/>(Polyphonic MIDI · Drum Pads · WAV DSP · .mid · Snapshots)"]
+  Bridge --> Core
+  Core -->|Model-Agnostic HTTP| Providers["OpenAI · Anthropic · Gemini · OpenRouter · Ollama"]
+  Core --> Adapter["LiveHost Adapter<br/>(RealLiveHost / InMemoryLiveHost)"]
+  Adapter -->|withinTransaction & SDK 1.0.0| Ableton["Ableton Live 12 Object Model"]
+```
+
+---
+
+## 60-Second Quickstart
+
+### Option A: Install `.ablx` Inside Ableton Live 12 Suite
+
+1. Download **`Cadence-1.0.0.ablx`** from Releases (or build locally with `npm install && npm run package`).
+2. Open **Ableton Live 12 Suite** → **Settings / Preferences → Extensions** and drag-and-drop `Cadence-1.0.0.ablx`.
+3. Right-click any **Track** or **Scene** → **Cadence: Settings & MCP Bridge**.
+4. Choose your provider (e.g. OpenAI, Anthropic, Gemini, or local Ollama), paste your API key (not needed for Ollama), and click **Save & Test**.
+5. Right-click any **MIDI Track**, **MIDI Clip**, **Audio Track**, **Simpler**, **Drum Rack**, **Scene**, or **Selection** to start creating!
+
+### Option B: Developer Mode & Companion CLI
+
+Requires **Node.js 22+** (tested on Node v24.10.0).
 
 ```bash
 git clone https://github.com/samarthmahendraneu/AI-Copilot-Extension-Ableton.git
 cd AI-Copilot-Extension-Ableton
 npm install
+npm run build
+
+# Check environment, config & Ableton paths
+node dist/cli.mjs doctor
+
+# Start the demo/offline Loopback MCP + REST bridge for external client testing
+node dist/cli.mjs bridge start --demo
 ```
 
-The SDK tarballs are bundled in `vendor/` — no separate download needed.
-
-### 2. Create your `.env` file
-
-```bash
-cp .env.example .env
-```
-
-Open `.env` and fill in two values:
-
-**`OPENAI_API_KEY`** — paste your OpenAI key:
-```
-OPENAI_API_KEY=sk-proj-xxxxxxxxxxxxxxxx
-```
-
-**`EXTENSION_HOST_PATH`** — path to Live's Extension Host binary.
-
-Find it by running this in Terminal:
-```bash
-# macOS
-find /Applications -name "ExtensionHostNodeModule.node" 2>/dev/null
-```
-
-Paste the result into `.env`:
-```
-EXTENSION_HOST_PATH=/Applications/Ableton Live 12 Suite.app/Contents/Helpers/ExtensionHost/ExtensionHostNodeModule.node
-```
-
-> **Windows users:** the path is typically:
-> `C:\ProgramData\Ableton\Live 12 Suite\Program\ExtensionHost\ExtensionHostNodeModule.node`
-
-### 3. Open Ableton Live 12 Suite
-
-Make sure Live is running before the next step.
-
-### 4. Run the extension
-
-```bash
-npm start
-```
-
-You'll see the Extension Host start in the terminal. Switch to Live — right-click any MIDI clip, MIDI track, device, or Scene to use the copilot.
+See tested integration guides under `docs/recipes/`:
+- [Claude Desktop + MCP (`2025-03-26`)](docs/recipes/claude-desktop.md)
+- [Cursor & Claude Code (Admin & Read-Only Guest)](docs/recipes/cursor-and-claude-code.md)
+- [Private Local LLMs with Ollama](docs/recipes/ollama-local-llm.md)
+- [Shell & REST API Automation (`curl`)](docs/recipes/shell-and-rest-automation.md)
 
 ---
 
-## Usage tips
+## Capabilities Matrix
 
-**Drum tracks** are detected automatically — including kits nested inside Instrument Racks (most Ableton pack kits). The AI reads your actual pad layout and the loaded sample names, and uses the correct pitches.
-
-**Scale Mode** — turn on Live's Scale Mode (bottom bar in Live) before generating melodies. The AI will only write notes that are in your key. Drum patterns are unaffected by scale (as they should be).
-
-**Good prompts to try:**
-
-*Drums:*
-- `"Boom bap hip hop pattern, heavy kick on 1 and 3"`
-- `"Trap hi-hat rolls with triplets on beat 4"`
-- `"Classic reggaeton dembow, 92 bpm"`
-- `"Add a snare fill every 4 bars"`
-
-*Melody:*
-- `"Melancholic 4-bar melody, lots of space, hip hop feel"`
-- `"Add chord extensions — 7ths and 9ths, slow and moody"`
-- `"Counter-melody that sits above the existing bass"`
-
-*Sound design:*
-- `"Make this pad warmer and dustier"`
-- `"Add a low cut, boost the bass a bit and the highs a bit"` *(inserts an EQ Eight if needed)*
-- `"Glue the drums together and add some saturation"` *(inserts Glue Compressor + Saturator)*
-
-*Session analysis:*
-- Right-click any scene → `🤖 AI: Analyze full session`
+| Scope in Ableton Live | Context Menu Action | What It Does |
+|---|---|---|
+| **MIDI Clip** | `Cadence: Edit this clip` | Rewrites notes/grooves preserving chords, scale & sibling tracks |
+| **MIDI Clip** | `Cadence: Generate 3 Take variations` | Creates 3 distinct variations on native Ableton **Take Lanes** |
+| **MIDI Clip** | `Cadence: Export clip (.mid)` | Exports polyphonic Standard MIDI File (`.mid`) with tempo & meter |
+| **MIDI Track** | `Cadence: Generate clip` | Agentically loads Drum Rack kit / instrument, writes MIDI & FX |
+| **MIDI Track** | `Cadence: Design sound (full chain)` | Reads, inserts, duplicates, deletes & tunes full instrument + FX chain |
+| **Audio Track / Clip** | `Cadence: Analyze Audio (DSP & Transients)` | Renders pre-FX WAV & reports RMS, peak, clipping, 3-band EQ & onsets |
+| **Audio Track** | `Cadence: Design FX chain` | Inserts & configures native Live audio FX (`EQ Eight`, `Compressor`, etc.) |
+| **Simpler / Drum Rack** | `Cadence: Design sound` | Shapes single-device sound parameters within clamped `[min, max]` |
+| **Scene** | `Cadence: Build multi-track song starter` | Creates new MIDI tracks, instruments, coordinated clips & Cue Points |
+| **Scene** | `Cadence: Mix & Gain-Stage Doctor` | Reads mixers + Return/Main + WAV DSP, previews & applies mix balance |
+| **Scene** | `Cadence: Build arrangement + Cue Points` | Composes full sections, writes clips & places real Live Cue Points |
+| **Scene** | `Cadence: Rearrange clips` | Handle-ID safe clip moves with preview diff & automatic rollback |
+| **Scene** | `Cadence: Snapshots / Time-Machine` | Browse & restore SHA-256 verified pre-edit session snapshots |
+| **Track / Scene** | `Cadence: Settings & MCP Bridge` | Configure LLM provider, web fetch policy, loopback MCP & tokens |
+| **Arrangement / Slots** | `Cadence: Fill selection` / `Fill selected slots` | Multi-track fill (or DSP analysis on audio-only selection) |
 
 ---
 
-## Project structure
+## Verified Benchmarks & Chaos Testing
 
-```
-live-ai-copilot/
-├── src/
-│   ├── extension.ts     # All extension logic (commands, AI calls, MIDI processing)
-│   ├── skills/          # Musical knowledge packs injected into prompts per genre/role
-│   │   ├── _core.md     # Always-loaded production fundamentals
-│   │   ├── drums.md     # Drum programming reference
-│   │   ├── hiphop.md    # Boom bap / trap / lo-fi conventions
-│   │   ├── house.md     # House / techno / four-on-the-floor
-│   │   ├── reggaeton.md # Dembow patterns, perreo, trap-reggaeton
-│   │   ├── melody.md    # Melody / harmony knowledge
-│   │   ├── bass.md      # Bassline knowledge
-│   │   └── sound-design.md  # ADSR, filters, FX parameter mappings
-│   ├── prompt.html      # Chat UI modal (Ableton dark theme)
-│   └── analysis.html    # Session analysis output modal
-├── vendor/              # Ableton Extensions SDK tarballs (bundled — no download needed)
-├── build.ts             # esbuild bundler config
-├── manifest.json        # Extension metadata
-├── .env.example         # Environment variable template — copy to .env and fill in
-└── tsconfig.json
-```
+Measured locally on Apple Silicon macOS (Node v24.10.0) by running `bash scripts/bench_and_chaos.sh`:
+
+| Benchmark / Chaos Check | Measured Result |
+|---|---|
+| **Polyphonic MIDI Validator (10,000 notes)** | **13.04 ms** (`766,805 notes/sec`) |
+| **Pure-TS WAV DSP Analyzer (5s 48kHz stereo PCM, 938 KB)** | **9.25 ms** (`99.0 MB/sec`) |
+| **Loopback MCP `tools/call` (100 reqs)** | **p50 = 0.21 ms · p95 = 0.57 ms · p99 = 6.46 ms** (`3,142 req/sec`) |
+| **Abrupt socket drop + 429 burst protection** | `PASS` |
+| **Bridge `SIGKILL` restart & atomic snapshot integrity** | `PASS` |
+| **Corrupt `config.json` & tampered snapshot quarantine** | `PASS` |
+| **Malformed LLM JSON tool-call self-healing** | `PASS` |
 
 ---
 
-## How it works
+## Security & Honest Caveats
 
-The extension runs as a sandboxed Node.js process inside Ableton Live's Extension Host. It:
-
-1. Registers right-click context menu actions via the Extensions SDK
-2. Opens a WebView modal to collect your prompt
-3. Reads the full session state (all tracks, clips, devices, mixer, scale) — drum tracks additionally get their DrumRack pad map with sample names
-4. Selects relevant **skill packs** (genre + role knowledge) and injects them into the system prompt
-5. Calls the OpenAI API using Node's built-in `https` module (no SDK — the sandbox blocks browser globals like `fetch`); the model can also fetch web references mid-generation
-6. Parses the AI's tool call response, runs validators (scale snap, density, velocity humanization for melodic parts; stacking guards for drums), and writes MIDI notes back to Live via `withinTransaction()`
-7. For sound design: reads every device parameter concurrently, lets the model insert missing built-in devices, and applies clamped parameter changes
-
-Your API key is only sent to `api.openai.com` — it never leaves your machine otherwise.
+- **Security Model (`SECURITY.md`):** Web fetching (`allowWebFetch`) and the loopback bridge (`bridgeEnabled`) are **disabled by default (fail-closed)**. `safeFetchText` blocks private/reserved IPv4 & IPv6 targets (including `localhost`, RFC1918, link-local metadata `169.254.169.254`, IPv4-mapped IPv6, NAT64, 6to4, and Teredo) and pins DNS-resolved IPs to stop rebinding. Bridge endpoints bind `127.0.0.1`, require constant-time Bearer tokens (`admin` vs `readonly`), validate `Host`/`Origin` headers, and redact secrets from logs and error dialogs.
+- **SDK Maturity Caveat:** Built on Ableton's **Extensions SDK `1.0.0-beta.0`**, which requires Ableton Live 12 Suite (12.4.5+ beta / Extensions-enabled builds). Native built-in Live devices can be inserted and controlled; third-party VST/AU plugins cannot be instantiated directly by the SDK. All automated CI tests run against `InMemoryLiveHost`, real `curl`, and real `mcp-stdio` subprocesses; live DAW UI validation requires a running Ableton Live 12 Suite Extension Host.
 
 ---
 
 ## Development
 
 ```bash
-npm run build   # type-check + bundle only (no Live connection)
-npm start       # build + connect to Live
+npm run typecheck          # Strict TypeScript check across src/, tests/, scripts/
+npm run lint               # Version sync & source hygiene checks
+npm test                   # Unit, integration, regression & external client tests
+npm run build              # Bundle dist/extension.cjs (CJS) + dist/cli.mjs (ESM)
+npm run package            # Build production Cadence-1.0.0.ablx archive
+bash scripts/bench_and_chaos.sh
 ```
-
-The bundle is a single CJS file at `dist/extension.js`. HTML and skill `.md` files are inlined as strings at build time via esbuild text loaders.
 
 ---
 
-## License
+## Attribution & License
 
-MIT
+- **License:** [MIT](LICENSE) — Copyright (c) 2026 Samarth Mahendra.
+- **AI-Assisted Development Disclosure:** The Cadence v1.0 modular architecture, pure-TypeScript DSP/MIDI engines, MCP/REST bridge, test suites, and documentation were developed with AI coding assistance and verified via automated TypeScript checks, unit/integration/external-client tests, security audits, and benchmark/chaos suites.

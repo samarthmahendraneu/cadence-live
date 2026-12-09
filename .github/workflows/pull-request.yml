@@ -1,0 +1,48 @@
+name: Pull Request CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Typecheck, Lint, Test, Package & Chaos
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check version sync & source hygiene
+        run: |
+          npm run typecheck
+          npm run lint
+
+      - name: Run unit, integration, regression & external client tests
+        run: npm test
+
+      - name: Build production bundles & verify .ablx package
+        run: |
+          npm run package
+          test -f Cadence-*.ablx
+          unzip -l Cadence-*.ablx | grep -q "manifest.json"
+          unzip -l Cadence-*.ablx | grep -q "dist/extension.cjs"
+          node --input-type=commonjs -e "const ext = require('./dist/extension.cjs'); if (typeof ext.activate !== 'function') process.exit(1);"
+          rm -f Cadence-*.ablx
+
+      - name: Run benchmarks & chaos fault-injection suite
+        run: bash scripts/bench_and_chaos.sh
+
+      - name: Secret pattern scan
+        run: |
+          ! grep -rnE "sk-(proj|ant|or-v1)-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}" src/ scripts/ docs/ .github/
