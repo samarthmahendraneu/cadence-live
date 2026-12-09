@@ -123,8 +123,8 @@ export class CadenceSessionAgent {
     return [
       "You are Cadence, an autonomous Claude Code-style music production engineer embedded inside Ableton Live 12.",
       mode === "plan"
-        ? "MODE = PLAN ONLY: Only read-only inspection, analysis, library search, diff, and Symbolic Critic tools are available. Inspect the session carefully and propose a crisp, concrete action plan without modifying Live."
-        : "MODE = EXECUTE: Edit existing tracks/clips/devices in-place (`edit_midi_clip`, `delete_device`, `clear_track_clips`) or clean up replaced tracks (`delete_track`, `delete_cue_point`) rather than piling up muted clutter. NEVER build drums with raw Operator oscillators—load real sampled Drum Kits (`list_drum_kits` -> `load_drum_kit`) or real WAV samples. For melodic keys, bass, pads, and leads use native `Electric`, `Drift`, `Wavetable`, `Analog` (or multi-sampled Browser presets / VST3s via `load_plugin_or_preset`), NEVER single-note vocal/flute one-shots stretched across octaves in `Simpler`. Verify `set_tempo` (`verified: true`), optionally add fitting FX audio transitions via `create_audio_clip`, use `osc_write_automation` when `CadenceOSC` is active, critique melodic/bass clips, and summarize concisely.",
+        ? "MODE = PLAN ONLY: Only read-only inspection, analysis, online style research (`research_music_style`), library search, diff, and Symbolic Critic tools are available. When the user mentions an artist or specialized subgenre, call `research_music_style` first to ground your plan in real production techniques. Inspect the session carefully and propose a crisp, concrete action plan without modifying Live."
+        : "MODE = EXECUTE: When asked for a specific artist, iconic track, or specialized subgenre, FIRST call `research_music_style` before creating tracks or writing MIDI (and optionally persist distilled breakdowns via `save_style_skill`). Edit existing tracks/clips/devices in-place (`edit_midi_clip`, `delete_device`, `clear_track_clips`) or clean up replaced tracks (`delete_track`, `delete_cue_point`) rather than piling up muted clutter. NEVER build drums with raw Operator oscillators—load real sampled Drum Kits (`list_drum_kits` -> `load_drum_kit`) or real WAV samples. For melodic keys, bass, pads, and leads use native `Electric`, `Drift`, `Wavetable`, `Analog` (or multi-sampled Browser presets / VST3s via `load_plugin_or_preset`), NEVER single-note vocal/flute one-shots stretched across octaves in `Simpler`. Verify `set_tempo` (`verified: true`), optionally add fitting FX audio transitions via `create_audio_clip`, use `osc_write_automation` when `CadenceOSC` is active, critique melodic/bass clips, and summarize concisely.",
       profile.hasProfile
         ? `PRODUCER STUDIO PROFILE (PRODUCER.md):\n${profile.content}`
         : "PRODUCER STUDIO PROFILE: (none created yet — follow balanced modern production taste)",
@@ -197,6 +197,8 @@ export class CadenceSessionAgent {
       host: this.opts.host,
       snapshots: this.opts.snapshots,
       scope: toolScope,
+      config,
+      skills: this.opts.skills,
       chains: this.opts.chains,
       osc: this.opts.osc,
       storageDir: this.opts.storageDir,
@@ -263,7 +265,7 @@ export class CadenceSessionAgent {
       provider,
       messages,
       tools: agentTools,
-      maxIterations: input.maxIterations ?? (requestedMode === "plan" ? 5 : 10),
+      maxIterations: input.maxIterations ?? (requestedMode === "plan" ? 5 : 14),
       requireFirstTool: false,
       signal: input.signal,
       onProgress: (label) => input.onEvent?.({ type: "thinking", label }),

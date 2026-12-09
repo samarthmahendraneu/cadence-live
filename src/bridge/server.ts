@@ -272,6 +272,8 @@ export class CadenceBridgeServer {
           host: this.host,
           snapshots: this.snapshots,
           scope,
+          config: this.config,
+          skills: this.skills,
           chains: this.chains,
           osc: this.osc,
           storageDir: this.storageDir,

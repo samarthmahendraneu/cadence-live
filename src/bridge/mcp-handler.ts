@@ -15,12 +15,18 @@ import {
   type WavAnalysis,
 } from "../core/audio/wav-analyzer.js";
 import { FxChainStore } from "../core/chains/store.js";
+import type { CadenceConfig } from "../core/config.js";
 import {
   loadLibraryIndex,
   searchDrumKits,
   searchPlugins,
   searchSamples,
 } from "../core/library/indexer.js";
+import {
+  formatStyleSkillMarkdown,
+  researchMusicStyleOnline,
+} from "../core/research/style-researcher.js";
+import { SkillRegistry } from "../core/skills/registry.js";
 import {
   decodeMidiFile,
   encodeMidiFile,
@@ -79,6 +85,8 @@ export interface McpContext {
   host: LiveHost;
   snapshots: SnapshotStore;
   scope: AuthScope;
+  config?: Pick<CadenceConfig, "allowWebFetch" | "webAllowlist" | "timeoutMs">;
+  skills?: SkillRegistry;
   chains?: FxChainStore;
   osc?: AbletonOscSidecar;
   storageDir?: string;
@@ -104,6 +112,12 @@ function getChainsStore(ctx: McpContext): FxChainStore {
   if (ctx.chains) return ctx.chains;
   if (ctx.storageDir) return new FxChainStore(ctx.storageDir);
   return new FxChainStore(path.dirname(ctx.snapshots.snapshotsDir));
+}
+
+function getSkillRegistry(ctx: McpContext): SkillRegistry {
+  if (ctx.skills) return ctx.skills;
+  if (ctx.storageDir) return new SkillRegistry(ctx.storageDir);
+  return new SkillRegistry(path.dirname(ctx.snapshots.snapshotsDir));
 }
 
 function getAbController(ctx: McpContext): MixABController {
@@ -1944,6 +1958,100 @@ const TOOLS: McpToolSpec[] = [
             `Run \`cadence sidecar install && cadence config set --osc-enabled true\` and select CadenceOSC in Live Preferences -> MIDI -> Control Surface.`,
         );
       }
+    },
+  },
+  {
+    name: "research_music_style",
+    description:
+      "Research an artist, subgenre, or track style online (Ableton breakdowns, BPM, drum bounce, harmony, sound design, FX chains) and inspect matching cached skills before composing.",
+    readOnly: true,
+    compactInclude: false,
+    inputSchema: {
+      type: "object",
+      required: ["style"],
+      properties: {
+        style: { type: "string" },
+        focus: { type: "string" },
+        max_sources: { type: "number" },
+        fetch_articles: { type: "boolean" },
+      },
+    },
+    execute: async (args, ctx) => {
+      const style = String(args.style ?? "").trim();
+      if (!style) throw new Error("style is required");
+
+      const registry = getSkillRegistry(ctx);
+      const customSkills = registry.listCustom();
+      const matchedCustom = customSkills.find((s) => s.keywords.test(style));
+      const cachedSkill = matchedCustom
+        ? { id: matchedCustom.id, content: matchedCustom.content }
+        : null;
+
+      if (!ctx.config?.allowWebFetch) {
+        return {
+          style,
+          cachedSkill,
+          onlineResearchAvailable: false,
+          hint:
+            "Online style research is disabled (allowWebFetch=false). Enable 'Allow web fetch' in Cadence Settings or run `cadence config set --allow-web true` so Cadence can research artist/subgenre production techniques online.",
+        };
+      }
+
+      const research = await researchMusicStyleOnline(
+        {
+          style,
+          focus: typeof args.focus === "string" ? args.focus : undefined,
+          maxSources: args.max_sources !== undefined ? Number(args.max_sources) : undefined,
+          fetchArticles: args.fetch_articles !== undefined ? Boolean(args.fetch_articles) : true,
+        },
+        {
+          allowWebFetch: ctx.config.allowWebFetch,
+          allowlist: ctx.config.webAllowlist,
+          timeoutMs: ctx.config.timeoutMs,
+        },
+      );
+
+      return {
+        style,
+        cachedSkill,
+        onlineResearchAvailable: true,
+        research,
+      };
+    },
+  },
+  {
+    name: "save_style_skill",
+    description:
+      "Save a distilled artist or subgenre production guide into ~/.cadence/skills/<slug>.md so future matching prompts load it automatically.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      required: ["slug", "keywords", "content"],
+      properties: {
+        slug: { type: "string" },
+        style: { type: "string" },
+        keywords: { type: "array", items: { type: "string" } },
+        content: { type: "string" },
+        sources: { type: "array", items: { type: "string" } },
+      },
+    },
+    execute: async (args, ctx) => {
+      const slug = String(args.slug ?? "").trim();
+      const content = String(args.content ?? "").trim();
+      if (!slug) throw new Error("slug is required");
+      if (!content) throw new Error("content is required");
+
+      const keywords = Array.isArray(args.keywords)
+        ? args.keywords.filter((k): k is string => typeof k === "string" && k.trim().length > 0)
+        : [slug];
+      const sources = Array.isArray(args.sources)
+        ? args.sources.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        : [];
+      const style = typeof args.style === "string" && args.style.trim() ? args.style.trim() : slug;
+
+      const markdown = formatStyleSkillMarkdown({ style, keywords, content, sources });
+      const savedPath = getSkillRegistry(ctx).installCustomSkill(slug, markdown);
+      return { saved: true, slug, path: savedPath };
     },
   },
 ];

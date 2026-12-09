@@ -187,6 +187,7 @@ export interface SafeFetchOptions {
   timeoutMs?: number;
   maxBytes?: number;
   maxRedirects?: number;
+  rawHtml?: boolean;
   signal?: AbortSignal;
   dnsLookup?: DnsLookupFn;
   /** Internal test hook only: allow loopback in controlled test harnesses */
@@ -290,7 +291,7 @@ export async function safeFetchText(
     }
 
     const isHtml = /text\/html|application\/xhtml/i.test(result.contentType);
-    const cleaned = isHtml ? stripHtmlToText(result.body) : result.body;
+    const cleaned = isHtml && !opts.rawHtml ? stripHtmlToText(result.body) : result.body;
     return {
       url: currentUrl,
       text: (cleaned.length > maxBytes ? cleaned.slice(0, maxBytes) : cleaned) || "(empty response)",
