@@ -593,12 +593,24 @@ const TOOLS: McpToolSpec[] = [
       required: ["tempo"],
       properties: { tempo: { type: "number" } },
     },
-    execute: async (args, { host }) => {
+    execute: async (args, { host, osc }) => {
       const rawTempo = Number(args.tempo);
       if (!Number.isFinite(rawTempo)) throw new Error("tempo must be a finite number");
       const bpm = Math.max(20, Math.min(400, rawTempo));
       host.song.tempo = bpm;
-      return { tempo: host.song.tempo };
+      if (osc?.isEnabled()) {
+        try {
+          await osc.setTempo(bpm);
+        } catch {
+          // Ignore OSC tempo error if native set succeeded
+        }
+      }
+      const actualTempo = host.song.tempo;
+      return {
+        requestedTempo: bpm,
+        tempo: actualTempo,
+        verified: Math.abs(actualTempo - bpm) < 0.1,
+      };
     },
   },
   {
@@ -773,6 +785,66 @@ const TOOLS: McpToolSpec[] = [
             }).notes;
       clip.color = clipColorForTrack(track.name, drum);
       return { slotIndex: slotIdx, handleId: clip.handleId, name: clip.name, noteCount: clip.notes.length };
+    },
+  },
+  {
+    name: "create_audio_clip",
+    description: "Place a real audio file (.wav/.aif/.flac, such as an FX riser, sweep, impact, or stem) on an Audio track in Arrangement view.",
+    readOnly: false,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      required: ["track_id", "file_path", "start_beat"],
+      properties: {
+        track_id: { type: "string" },
+        file_path: { type: "string" },
+        start_beat: { type: "number" },
+        duration_beats: { type: "number" },
+        is_warped: { type: "boolean" },
+        name: { type: "string" },
+      },
+    },
+    execute: async (args, { host, snapshots }) => {
+      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      if (!track || track.kind !== "audio" || !track.createAudioClip) {
+        throw new Error(`Audio track "${args.track_id}" not found`);
+      }
+      const filePath = String(args.file_path ?? "").trim();
+      if (!filePath) throw new Error("file_path is required");
+      const startTime = Number(args.start_beat);
+      if (!Number.isFinite(startTime) || startTime < 0) {
+        throw new Error("start_beat must be a finite non-negative number");
+      }
+      let duration: number | undefined;
+      if (args.duration_beats !== undefined) {
+        duration = Number(args.duration_beats);
+        if (!Number.isFinite(duration) || duration <= 0) {
+          throw new Error("duration_beats must be a positive finite number");
+        }
+      }
+      await captureSessionSnapshot(
+        host,
+        snapshots,
+        "mcp:create_audio_clip",
+        `Before placing audio clip on "${track.name}"`,
+      );
+      const clip = await track.createAudioClip({
+        filePath,
+        startTime,
+        ...(duration !== undefined ? { duration } : {}),
+        ...(args.is_warped !== undefined ? { isWarped: Boolean(args.is_warped) } : { isWarped: false }),
+      });
+      if (typeof args.name === "string" && args.name.trim()) {
+        clip.name = args.name.trim();
+      }
+      return {
+        handleId: clip.handleId,
+        name: clip.name,
+        trackName: track.name,
+        filePath,
+        startTime: clip.startTime,
+        duration: clip.duration,
+      };
     },
   },
   {
@@ -1324,16 +1396,19 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "osc_write_automation",
-    description: "Write clip automation envelope breakpoints via CadenceOSC sidecar.",
+    description: "Write smooth clip automation envelope ramps (Arrangement or Session View) via CadenceOSC sidecar. Supports device/param names or numeric indices.",
     readOnly: false,
     inputSchema: {
       type: "object",
-      required: ["track_index", "clip_index", "device_index", "param_index", "points"],
+      required: ["track_index", "clip_index", "points"],
       properties: {
+        view: { type: "string", enum: ["arrangement", "session"] },
         track_index: { type: "number" },
         clip_index: { type: "number" },
         device_index: { type: "number" },
         param_index: { type: "number" },
+        device_name: { type: "string" },
+        param_name: { type: "string" },
         points: {
           type: "array",
           items: {
@@ -1347,12 +1422,34 @@ const TOOLS: McpToolSpec[] = [
     execute: async (args, { osc }) => {
       if (!osc) throw new Error("OSC sidecar not initialized");
       if (!Array.isArray(args.points)) throw new Error("points must be an array");
+      const pts = args.points as Array<{ time: number; value: number }>;
+      const useArr =
+        args.view === "arrangement" ||
+        (args.view !== "session" &&
+          (typeof args.device_name === "string" || typeof args.param_name === "string"));
+      if (useArr) {
+        const devRef =
+          typeof args.device_name === "string" && args.device_name.trim()
+            ? args.device_name.trim()
+            : Number(args.device_index ?? 0);
+        const paramRef =
+          typeof args.param_name === "string" && args.param_name.trim()
+            ? args.param_name.trim()
+            : Number(args.param_index ?? 0);
+        return osc.writeArrangementAutomation(
+          Number(args.track_index),
+          Number(args.clip_index),
+          devRef,
+          paramRef,
+          pts,
+        );
+      }
       return osc.writeClipAutomation(
         Number(args.track_index),
         Number(args.clip_index),
-        Number(args.device_index),
-        Number(args.param_index),
-        args.points as Array<{ time: number; value: number }>,
+        Number(args.device_index ?? 0),
+        Number(args.param_index ?? 0),
+        pts,
       );
     },
   },

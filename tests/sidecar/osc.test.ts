@@ -60,6 +60,8 @@ test("v2 AbletonOscSidecar fails closed when disabled and talks UDP to mock Live
       server.send(encodeOscMessage("/live/test", ["ok"]), rinfo.port, rinfo.address);
     } else if (msg.address === "/cadence/clip/set_automation") {
       server.send(encodeOscMessage("/cadence/clip/set_automation", [1, 2]), rinfo.port, rinfo.address);
+    } else if (msg.address === "/cadence/arrangement/set_automation") {
+      server.send(encodeOscMessage("/cadence/arrangement/set_automation", [1, 16]), rinfo.port, rinfo.address);
     } else if (msg.address === "/cadence/browser/load") {
       server.send(encodeOscMessage("/cadence/browser/load", [1, String(msg.args[1] ?? "Serum")]), rinfo.port, rinfo.address);
     }
@@ -88,6 +90,18 @@ test("v2 AbletonOscSidecar fails closed when disabled and talks UDP to mock Live
     ]);
     assert.equal(autoRes.ok, true);
     assert.equal(autoRes.writtenPoints, 2);
+
+    const arrAutoRes = await sidecar.writeArrangementAutomation(1, 0, "Auto Filter", "Frequency", [
+      { time: 0, value: 0.2 },
+      { time: 4, value: 0.9 },
+    ]);
+    assert.equal(arrAutoRes.ok, true);
+    assert.equal(arrAutoRes.writtenPoints, 16);
+    assert.ok(
+      received.some(
+        (m) => m.address === "/cadence/arrangement/set_automation" && m.args[2] === "Auto Filter" && m.args[3] === "Frequency",
+      ),
+    );
 
     const browserRes = await sidecar.loadBrowserItem(0, "Drift Pad");
     assert.equal(browserRes.ok, true);

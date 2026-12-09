@@ -298,6 +298,36 @@ export class AbletonOscSidecar {
     };
   }
 
+  async writeArrangementAutomation(
+    trackIndex: number,
+    clipIndex: number,
+    deviceRef: number | string,
+    paramRef: number | string,
+    points: Array<{ time: number; value: number }>,
+    timeoutMs = 2000,
+  ): Promise<{ ok: boolean; writtenPoints: number }> {
+    const flatArgs: OscInputArg[] = [
+      Math.max(0, Math.round(trackIndex)),
+      Math.max(0, Math.round(clipIndex)),
+      typeof deviceRef === "number" ? Math.max(0, Math.round(deviceRef)) : String(deviceRef),
+      typeof paramRef === "number" ? Math.max(0, Math.round(paramRef)) : String(paramRef),
+    ];
+    for (const pt of points.slice(0, 64)) {
+      flatArgs.push({ type: "f", value: Math.max(0, pt.time) });
+      flatArgs.push({ type: "f", value: pt.value });
+    }
+    const reply = await this.request(
+      "/cadence/arrangement/set_automation",
+      flatArgs,
+      "/cadence/arrangement/set_automation",
+      timeoutMs,
+    );
+    return {
+      ok: Boolean(reply[0] ?? true),
+      writtenPoints: Number(reply[1] ?? Math.min(64, points.length)),
+    };
+  }
+
   async loadBrowserItem(
     trackIndex: number,
     query: string,

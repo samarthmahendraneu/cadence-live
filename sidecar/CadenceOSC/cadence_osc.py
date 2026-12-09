@@ -159,6 +159,67 @@ class CadenceOSC(ControlSurface):
             if len(results) >= limit:
                 return
 
+    def _resolve_device(self, track, ref):
+        devs = list(getattr(track, "devices", []))
+        if isinstance(ref, int) or (isinstance(ref, str) and ref.strip().isdigit()):
+            idx = int(ref)
+            return devs[idx] if 0 <= idx < len(devs) else None
+        needle = str(ref or "").strip().lower()
+        for d in devs:
+            if (getattr(d, "name", "") or "").lower() == needle:
+                return d
+        for d in devs:
+            if needle in (getattr(d, "name", "") or "").lower():
+                return d
+        return None
+
+    def _resolve_param(self, device, ref):
+        params = list(getattr(device, "parameters", []))
+        if isinstance(ref, int) or (isinstance(ref, str) and ref.strip().isdigit()):
+            idx = int(ref)
+            return params[idx] if 0 <= idx < len(params) else None
+        needle = str(ref or "").strip().lower()
+        for p in params:
+            if (getattr(p, "name", "") or "").lower() == needle:
+                return p
+        for p in params:
+            if needle in (getattr(p, "name", "") or "").lower():
+                return p
+        return None
+
+    def _write_clip_envelope(self, clip, param, pts):
+        env = clip.automation_envelope(param)
+        if env is None:
+            if hasattr(clip, "create_automation_envelope"):
+                env = clip.create_automation_envelope(param)
+            else:
+                env = clip.create_envelope(param)
+        pairs = []
+        for idx in range(0, len(pts) - 1, 2):
+            t_beat = max(0.0, float(pts[idx]))
+            val = max(param.min, min(param.max, float(pts[idx + 1])))
+            pairs.append((t_beat, val))
+        if not pairs:
+            return 0
+        pairs.sort(key=lambda x: x[0])
+        written = 0
+        for i, (t0, v0) in enumerate(pairs):
+            if i + 1 < len(pairs):
+                t1, v1 = pairs[i + 1]
+                span = t1 - t0
+                if span > 0.125 and abs(v1 - v0) > 1e-6:
+                    steps = min(16, max(2, int(round(span * 4))))
+                    step_dur = span / float(steps)
+                    for k in range(steps):
+                        frac = float(k) / float(steps)
+                        env.insert_step(t0 + k * step_dur, step_dur, v0 + (v1 - v0) * frac)
+                        written += 1
+                    continue
+            step_dur = max(0.0625, (pairs[i + 1][0] - t0) if i + 1 < len(pairs) else 0.125)
+            env.insert_step(t0, step_dur, v0)
+            written += 1
+        return written
+
     def _dispatch(self, addr, args):
         song = self.song()
         if addr == "/live/test":
@@ -207,16 +268,25 @@ class CadenceOSC(ControlSurface):
             track = song.tracks[ti]
             clip = track.clip_slots[ci].clip
             param = track.devices[di].parameters[pi]
-            env = clip.automation_envelope(param)
-            if env is None:
-                env = clip.create_envelope(param)
-            written = 0
-            for idx in range(0, len(pts) - 1, 2):
-                t_beat = float(pts[idx])
-                val = max(param.min, min(param.max, float(pts[idx + 1])))
-                env.insert_step(t_beat, 0.0, val)
-                written += 1
+            written = self._write_clip_envelope(clip, param, pts)
             self._reply("/cadence/clip/set_automation", [1, written])
+        elif addr == "/cadence/arrangement/set_automation" and len(args) >= 6:
+            ti, ci = int(args[0]), int(args[1])
+            dev_ref, param_ref = args[2], args[3]
+            pts = args[4:]
+            track = song.tracks[ti]
+            arr_clips = list(getattr(track, "arrangement_clips", []))
+            if ci < 0 or ci >= len(arr_clips):
+                self._reply("/cadence/arrangement/set_automation", [0, 0])
+                return
+            clip = arr_clips[ci]
+            device = self._resolve_device(track, dev_ref)
+            param = self._resolve_param(device, param_ref) if device is not None else None
+            if param is None:
+                self._reply("/cadence/arrangement/set_automation", [0, 0])
+                return
+            written = self._write_clip_envelope(clip, param, pts)
+            self._reply("/cadence/arrangement/set_automation", [1, written])
         elif addr == "/cadence/browser/load" and len(args) >= 2:
             ti = int(args[0])
             needle = str(args[1]).strip().lower()

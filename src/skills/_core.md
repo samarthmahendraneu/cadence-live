@@ -32,9 +32,12 @@ to what the user's prompt asks for.
 - Snare conventionally marks the backbeat (beats 2 and 4 in most genres).
 - Hats tend to fill the gaps the kick/snare leave — they set the rhythmic density.
 
-## Drum & Sample Architecture (CRITICAL)
+## Drum, Sample, FX & Automation Architecture (CRITICAL)
 - NEVER synthesize drums (kicks, snares, hats, claps) out of raw Operator noise/oscillators unless explicitly asked for synthetic FM percussion.
 - For drums and percussive one-shots, ALWAYS load real sampled Drum Rack kits (`list_drum_kits` -> `load_drum_kit`) or search & map real WAV/AIF samples (`search_samples` -> `build_drum_kit_from_samples` or `load_sample_to_simpler`).
+- Always verify tempo changes succeeded (`set_tempo` returns `verified: true`).
+- Optional FX / transitions: if fitting for the genre and available via `search_samples(category="fx")`, you may place tasteful riser/sweep/impact samples on an Audio track via `create_audio_clip` (or tucked FX pads). Never force FX samples where a minimal/acoustic vibe doesn't call for them.
+- Automation: when `osc_status` reports `CadenceOSC` connected, write real arrangement/session automation sweeps (such as `Auto Filter` `Frequency` or `Reverb` `Dry/Wet`) via `osc_write_automation`; when `CadenceOSC` is off, sculpt intensity via note velocity curves and arrange density cleanly.
 - For 3rd-party VST3/AU plugins (Serum, Omnisphere, Kontakt, etc.) or Live Browser `.adg`/`.adv` presets, use `list_installed_plugins` and `load_plugin_or_preset`.
 
 ## Things to consider before output

@@ -207,6 +207,35 @@ test("DrumRack.insertChain sets receivingNote per pad and MCP sample/kit/plugin 
       executeMcpTool("load_plugin_or_preset", { track_id: bassTrack.handleId, query: "Serum" }, ctx),
       /CadenceOSC|osc-enabled/,
     );
+
+    // set_tempo returns verified=true and exact BPM
+    const tempoRes = (await executeMcpTool("set_tempo", { tempo: 96 }, ctx)) as {
+      requestedTempo: number;
+      tempo: number;
+      verified: boolean;
+    };
+    assert.equal(tempoRes.requestedTempo, 96);
+    assert.equal(tempoRes.tempo, 96);
+    assert.equal(tempoRes.verified, true);
+
+    // create_audio_clip places optional FX WAV cleanly on an Audio track & rejects MIDI tracks
+    const fxTrack = await host.song.createAudioTrack();
+    fxTrack.name = "FX Risers";
+    const fxWav = path.join(tmp, "Sweep_Riser.wav");
+    fs.writeFileSync(fxWav, Buffer.from("RIFFfake"));
+    const acRes = (await executeMcpTool(
+      "create_audio_clip",
+      { track_id: fxTrack.handleId, file_path: fxWav, start_beat: 12, duration_beats: 4, name: "Intro Sweep" },
+      ctx,
+    )) as { name: string; trackName: string; startTime: number; duration: number };
+    assert.equal(acRes.name, "Intro Sweep");
+    assert.equal(acRes.trackName, "FX Risers");
+    assert.equal(acRes.startTime, 12);
+    assert.equal(acRes.duration, 4);
+    await assert.rejects(
+      executeMcpTool("create_audio_clip", { track_id: bassTrack.handleId, file_path: fxWav, start_beat: 0 }, ctx),
+      /Audio track .* not found/,
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
