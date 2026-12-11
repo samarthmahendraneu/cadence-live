@@ -1,13 +1,21 @@
 import type {
+  AudioAttachment,
   ChatMessage,
   LLMProvider,
   TokenUsage,
   ToolDef,
 } from "./types.js";
 
+export type AgentToolOutput =
+  | string
+  | {
+      text: string;
+      audioAttachments?: AudioAttachment[];
+    };
+
 export interface AgentTool {
   def: ToolDef;
-  handler: (args: Record<string, unknown>) => Promise<string>;
+  handler: (args: Record<string, unknown>) => Promise<AgentToolOutput>;
 }
 
 export interface AgentRunResult {
@@ -88,6 +96,8 @@ export async function runAgent(opts: {
       tool_calls: calls,
     });
 
+    const pendingAudio: AudioAttachment[] = [];
+
     for (const call of calls) {
       if (opts.signal?.aborted) {
         return { summary: null, steps: iter + 1, usage, aborted: true };
@@ -104,7 +114,15 @@ export async function runAgent(opts: {
         } else {
           try {
             opts.onProgress?.(`Running ${call.function.name}…`);
-            content = await tool.handler(parsed.value);
+            const rawOut = await tool.handler(parsed.value);
+            if (typeof rawOut === "string") {
+              content = rawOut;
+            } else {
+              content = rawOut.text;
+              if (rawOut.audioAttachments && rawOut.audioAttachments.length > 0) {
+                pendingAudio.push(...rawOut.audioAttachments);
+              }
+            }
           } catch (err) {
             content = `Tool "${call.function.name}" failed: ${(err as Error).message}`;
           }
@@ -116,6 +134,16 @@ export async function runAgent(opts: {
         tool_call_id: call.id,
         name: call.function.name,
         content,
+      });
+    }
+
+    if (pendingAudio.length > 0) {
+      messages.push({
+        role: "user",
+        content:
+          "Listen closely to the captured Ableton Live audio attached above (paired with the DSP telemetry). " +
+          "Evaluate groove/pocket, kick/bass weight, tuning, chord timbre, FX balance, and harshness; if anything sounds off or incomplete, refine the tracks/devices/MIDI directly right now.",
+        audioAttachments: pendingAudio,
       });
     }
   }
@@ -227,7 +255,8 @@ export async function runTerminalGeneration(opts: {
         } else {
           try {
             opts.onProgress?.(`Running ${call.function.name}…`);
-            result = await helper.handler(parsed.value);
+            const helperOut = await helper.handler(parsed.value);
+            result = typeof helperOut === "string" ? helperOut : helperOut.text;
           } catch (err) {
             result = `Failed: ${(err as Error).message}`;
           }

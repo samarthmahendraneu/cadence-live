@@ -10,6 +10,7 @@ import type {
 
 interface GeminiPart {
   text?: string;
+  inlineData?: { mimeType: string; data: string };
   functionCall?: { name: string; args?: Record<string, unknown> };
   functionResponse?: { name: string; response: { result: string } };
 }
@@ -83,7 +84,16 @@ function toGeminiContents(messages: ChatMessage[]): {
       continue;
     }
 
-    contents.push({ role: "user", parts: [{ text: msg.content ?? "" }] });
+    const userParts: GeminiPart[] = [{ text: msg.content ?? "" }];
+    for (const att of msg.audioAttachments ?? []) {
+      userParts.push({
+        inlineData: {
+          mimeType: att.format === "mp3" ? "audio/mpeg" : "audio/wav",
+          data: att.dataBase64,
+        },
+      });
+    }
+    contents.push({ role: "user", parts: userParts });
   }
 
   return {

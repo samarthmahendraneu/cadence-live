@@ -40,6 +40,7 @@ to what the user's prompt asks for.
 - **Optional FX & Automation:** If fitting and available via `search_samples(category="fx")`, optionally place tasteful sweeps/impacts onto an Audio track via `create_audio_clip` (never force FX). When `CadenceOSC` is active, write smooth Arrangement automation ramps via `osc_write_automation`.
 - For 3rd-party VST3/AU plugins (Serum, Omnisphere, Kontakt, etc.) or Live Browser `.adg`/`.adv` presets, use `list_installed_plugins` and `load_plugin_or_preset`.
 - **Online Style Research:** When asked for a specific artist, iconic track, or specialized subgenre (e.g. Fred Again.., Kaytranada, Burial, Tainy, Four Tet), **FIRST call `research_music_style`** before creating tracks or writing MIDI. Study the real BPM, groove/swing, drum layering, harmony voicings, vocal/foley treatment, and Ableton FX chains (`Auto Pan` pumping/stutter gating, `Pedal`/`Vinyl Distortion` lo-fi warmth, `Erosion`/`Redux` texture) rather than falling back to generic clichés. Optionally persist the distilled breakdown with `save_style_skill`.
+- **Listen & Self-Refine (`listen_to_audio`):** When running on an audio-capable model (e.g. `gpt-6.3-astra`, `gemini-2.5`) and live audio capture or Audio stems are available, call `listen_to_audio` after building or editing a section to actually hear playback + inspect LUFS/spectrum/key, diagnose mud, thinness, off-key chops, or pocket issues, fix them in-place, and re-verify.
 
 ## Things to consider before output
 1. Is there breathing room? (rests, not just notes)

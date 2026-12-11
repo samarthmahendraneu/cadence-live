@@ -17,7 +17,8 @@ import { buildSessionContext } from "../live/context-builder.js";
 import { captureSessionSnapshot } from "../live/mutations.js";
 import { runAgent, type AgentTool } from "../providers/agent.js";
 import { createProvider } from "../providers/index.js";
-import type { ChatMessage, LLMProvider, TokenUsage, ToolDef } from "../providers/types.js";
+import { supportsNativeAudioModel } from "../providers/openai-compat.js";
+import type { AudioAttachment, ChatMessage, LLMProvider, TokenUsage, ToolDef } from "../providers/types.js";
 import type { AbletonOscSidecar } from "../sidecar/osc-client.js";
 import {
   captureLightState,
@@ -123,8 +124,11 @@ export class CadenceSessionAgent {
     return [
       "You are Cadence, an autonomous Claude Code-style music production engineer embedded inside Ableton Live 12.",
       mode === "plan"
-        ? "MODE = PLAN ONLY: Only read-only inspection, analysis, online style research (`research_music_style`), library search, diff, and Symbolic Critic tools are available. When the user mentions an artist or specialized subgenre, call `research_music_style` first to ground your plan in real production techniques. Inspect the session carefully and propose a crisp, concrete action plan without modifying Live."
-        : "MODE = EXECUTE: When asked for a specific artist, iconic track, or specialized subgenre, FIRST call `research_music_style` before creating tracks or writing MIDI (and optionally persist distilled breakdowns via `save_style_skill`). Edit existing tracks/clips/devices in-place (`edit_midi_clip`, `delete_device`, `clear_track_clips`) or clean up replaced tracks (`delete_track`, `delete_cue_point`) rather than piling up muted clutter. NEVER build drums with raw Operator oscillators—load real sampled Drum Kits (`list_drum_kits` -> `load_drum_kit`) or real WAV samples. For melodic keys, bass, pads, and leads use native `Electric`, `Drift`, `Wavetable`, `Analog` (or multi-sampled Browser presets / VST3s via `load_plugin_or_preset`), NEVER single-note vocal/flute one-shots stretched across octaves in `Simpler`. Verify `set_tempo` (`verified: true`), optionally add fitting FX audio transitions via `create_audio_clip`, use `osc_write_automation` when `CadenceOSC` is active, critique melodic/bass clips, and summarize concisely.",
+        ? "MODE = PLAN ONLY: Only read-only inspection, analysis, online style research (`research_music_style`), audio listening (`listen_to_audio`), library search, diff, and Symbolic Critic tools are available. When the user mentions an artist or specialized subgenre, call `research_music_style` first to ground your plan in real production techniques. Inspect the session carefully and propose a crisp, concrete action plan without modifying Live."
+        : "MODE = EXECUTE: When asked for a specific artist, iconic track, or specialized subgenre, FIRST call `research_music_style` before creating tracks or writing MIDI (and optionally persist distilled breakdowns via `save_style_skill`). Edit existing tracks/clips/devices in-place (`edit_midi_clip`, `delete_device`, `clear_track_clips`) or clean up replaced tracks (`delete_track`, `delete_cue_point`) rather than piling up muted clutter. NEVER build drums with raw Operator oscillators—load real sampled Drum Kits (`list_drum_kits` -> `load_drum_kit`) or real WAV samples. For melodic keys, bass, pads, and leads use native `Electric`, `Drift`, `Wavetable`, `Analog` (or multi-sampled Browser presets / VST3s via `load_plugin_or_preset`), NEVER single-note vocal/flute one-shots stretched across octaves in `Simpler`. Verify `set_tempo` (`verified: true`), optionally add fitting FX audio transitions via `create_audio_clip`, use `osc_write_automation` when `CadenceOSC` is active, critique melodic/bass clips, and summarize concisely." +
+          (supportsNativeAudioModel(config.provider, config.model)
+            ? "\nMULTIMODAL AUDIO LISTEN->REFINE LOOP: Your model supports native audio listening. After building or modifying a mix, when audio capture is available (`CadenceAudioTap` or Audio tracks / WAV files), call `listen_to_audio` to hear the actual playback + DSP telemetry; if you hear flaws (buried drums, mud, off-key chop, harsh resonance, weak sidechain, dead silence), fix them in-place before finishing."
+            : ""),
       profile.hasProfile
         ? `PRODUCER STUDIO PROFILE (PRODUCER.md):\n${profile.content}`
         : "PRODUCER STUDIO PROFILE: (none created yet — follow balanced modern production taste)",
@@ -193,6 +197,7 @@ export class CadenceSessionAgent {
       .filter(Boolean)
       .join("\n\n");
 
+    const inlineAudioForAgent = supportsNativeAudioModel(config.provider, config.model);
     const mcpCtx: McpContext = {
       host: this.opts.host,
       snapshots: this.opts.snapshots,
@@ -203,6 +208,8 @@ export class CadenceSessionAgent {
       osc: this.opts.osc,
       storageDir: this.opts.storageDir,
       abState: this.opts.abState,
+      providerOverride: this.opts.providerOverride,
+      inlineAudioForAgent,
     };
 
     const specs = listMcpTools(toolScope, config.localCompact);
@@ -223,7 +230,16 @@ export class CadenceSessionAgent {
         input.onEvent?.({ type: "tool_start", label: spec.name });
         try {
           const result = await executeMcpTool(spec.name, args, mcpCtx);
-          const json = JSON.stringify(result);
+          let extractedAudio: AudioAttachment | undefined;
+          let sanitizedResult: unknown = result;
+          if (result && typeof result === "object" && !Array.isArray(result) && "__audioAttachment" in result) {
+            const { __audioAttachment, ...rest } = result as Record<string, unknown> & {
+              __audioAttachment?: AudioAttachment;
+            };
+            extractedAudio = __audioAttachment;
+            sanitizedResult = rest;
+          }
+          const json = JSON.stringify(sanitizedResult);
           const durationMs = Number((performance.now() - t0).toFixed(2));
           toolTrace.push({
             name: spec.name,
@@ -233,7 +249,7 @@ export class CadenceSessionAgent {
             summary: json.length > 160 ? `${json.slice(0, 157)}…` : json,
           });
           input.onEvent?.({ type: "tool_end", label: `${spec.name} (${durationMs}ms)` });
-          return json;
+          return extractedAudio ? { text: json, audioAttachments: [extractedAudio] } : json;
         } catch (err) {
           const msg = (err as Error).message;
           const durationMs = Number((performance.now() - t0).toFixed(2));

@@ -7,6 +7,7 @@ import {
   formatSessionDiff,
   snapshotToLightState,
 } from "../agent/session-diff.js";
+import { captureAbletonAudio, isAudioTapInstalled } from "../core/audio/live-capture.js";
 import { sliceWavFileToDirectory } from "../core/audio/slicer.js";
 import {
   analyzeWavFile,
@@ -63,6 +64,8 @@ import {
   type ParamChange,
 } from "../live/mutations.js";
 import type { AbletonOscSidecar } from "../sidecar/osc-client.js";
+import { createProvider, type LLMProvider } from "../providers/index.js";
+import { supportsNativeAudioModel } from "../providers/openai-compat.js";
 
 export type AuthScope = "admin" | "readonly";
 
@@ -85,12 +88,14 @@ export interface McpContext {
   host: LiveHost;
   snapshots: SnapshotStore;
   scope: AuthScope;
-  config?: Pick<CadenceConfig, "allowWebFetch" | "webAllowlist" | "timeoutMs">;
+  config?: Partial<CadenceConfig> & Pick<CadenceConfig, "allowWebFetch" | "webAllowlist" | "timeoutMs">;
   skills?: SkillRegistry;
   chains?: FxChainStore;
   osc?: AbletonOscSidecar;
   storageDir?: string;
   abState?: MixABController;
+  providerOverride?: LLMProvider;
+  inlineAudioForAgent?: boolean;
 }
 
 const MIDI_NOTE_ITEM_SCHEMA = {
@@ -347,6 +352,121 @@ const TOOLS: McpToolSpec[] = [
           summary: t.analysis.summary,
         })),
         masking,
+      };
+    },
+  },
+  {
+    name: "listen_to_audio",
+    description:
+      "Capture audio from Ableton Live (Master via macOS CoreAudio Tap, an Audio track via renderPreFxAudio, or a WAV/MP3 file), analyze broadcast LUFS/spectrum/key, and send real audio to a multimodal audio model (e.g. gpt-6.3-astra or gemini-2.5) to hear mix/groove flaws directly.",
+    readOnly: true,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        source: { type: "string", enum: ["auto", "ableton_live", "audio_track", "file"] },
+        track_id: { type: "string" },
+        file_path: { type: "string" },
+        start_beat: { type: "number" },
+        duration_sec: { type: "number" },
+        question: { type: "string" },
+        mono: { type: "boolean" },
+      },
+    },
+    execute: async (args, ctx) => {
+      const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
+      const res = await captureAbletonAudio({
+        host: ctx.host,
+        osc: ctx.osc,
+        storageDir,
+        source: typeof args.source === "string"
+          ? (args.source as "auto" | "ableton_live" | "audio_track" | "file")
+          : "auto",
+        trackId: typeof args.track_id === "string" ? args.track_id : undefined,
+        filePath: typeof args.file_path === "string" ? args.file_path : undefined,
+        startBeat: args.start_beat !== undefined ? Number(args.start_beat) : undefined,
+        durationSec: args.duration_sec !== undefined ? Number(args.duration_sec) : 8,
+        mono: args.mono !== undefined ? Boolean(args.mono) : true,
+      });
+
+      const question =
+        typeof args.question === "string" && args.question.trim()
+          ? args.question.trim()
+          : "Critique the mix balance, low-end punch, drum pocket, harmonic tuning, timbre realism, and any harshness or muddiness. Give concrete Ableton device/MIDI/mixer fixes.";
+
+      let perceptualCritique: string | undefined;
+      let listenerModel: string | undefined;
+
+      const cfg = ctx.config;
+      const canInlineCritique =
+        !ctx.inlineAudioForAgent &&
+        !res.prepared.isSilent &&
+        (ctx.providerOverride ||
+          (cfg?.provider &&
+            cfg?.model &&
+            supportsNativeAudioModel(cfg.provider, cfg.model) &&
+            (cfg.apiKey || cfg.provider === "ollama" || cfg.provider === "custom")));
+
+      if (canInlineCritique) {
+        const listener = ctx.providerOverride ?? createProvider(cfg as CadenceConfig);
+        listenerModel = listener.model;
+        const prompt = [
+          question,
+          res.dsp ? `\nMeasured DSP telemetry: ${res.dsp.summary}` : "",
+        ]
+          .filter(Boolean)
+          .join("");
+        const reply = await listener.complete({
+          messages: [
+            {
+              role: "system",
+              content:
+                "You are an expert mixing/mastering engineer and Ableton Live producer listening directly to a captured clip. Be specific and actionable.",
+            },
+            {
+              role: "user",
+              content: prompt,
+              audioAttachments: [res.prepared.attachment],
+            },
+          ],
+        });
+        perceptualCritique = reply.message.content ?? undefined;
+      }
+
+      return {
+        captureSource: res.captureSource,
+        wavPath: res.wavPath,
+        audioTapInstalled: isAudioTapInstalled(storageDir),
+        dsp: res.dsp
+          ? {
+              lufsIntegrated: res.dsp.lufsIntegrated,
+              truePeakDbtp: res.dsp.truePeakDbtp,
+              crestFactorDb: res.dsp.crestFactorDb,
+              stereo: res.dsp.stereo,
+              sixBandEnergy: res.dsp.sixBandEnergy,
+              harmony: {
+                estimatedKey: res.dsp.harmony.estimatedKey,
+                estimatedScale: res.dsp.harmony.estimatedScale,
+                confidence: res.dsp.harmony.confidence,
+              },
+              summary: res.dsp.summary,
+            }
+          : null,
+        audioMeta: {
+          format: res.prepared.attachment.format,
+          sampleRate: res.prepared.sampleRate,
+          channels: res.prepared.channels,
+          durationSec: res.prepared.durationSec,
+          bytes: res.prepared.bytes,
+          peakDb: res.prepared.peakDb,
+          rmsDb: res.prepared.rmsDb,
+          isSilent: res.prepared.isSilent,
+        },
+        ...(res.warning ? { warning: res.warning } : {}),
+        ...(perceptualCritique ? { listenerModel, perceptualCritique } : {}),
+        ...(ctx.inlineAudioForAgent && !res.prepared.isSilent
+          ? { __audioAttachment: res.prepared.attachment }
+          : {}),
       };
     },
   },

@@ -1,6 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CadenceBridgeServer } from "../bridge/server.js";
+import {
+  captureAbletonAudio,
+  installAudioTapHelper,
+} from "../core/audio/live-capture.js";
 import { sliceWavFileToDirectory } from "../core/audio/slicer.js";
 import { analyzeWavFile, compareWavAnalyses } from "../core/audio/wav-analyzer.js";
 import { FxChainStore } from "../core/chains/store.js";
@@ -30,7 +34,7 @@ import { createDemoLiveHost, type LiveMidiClip } from "../live/adapter.js";
 import { buildSessionContext, getSongTimeSignature, isDrumTrack } from "../live/context-builder.js";
 import { getCoreLibraryDir } from "../live/drum-kits.js";
 import { restoreSessionSnapshot } from "../live/mutations.js";
-import { testProviderConnection } from "../providers/index.js";
+import { createProvider, testProviderConnection } from "../providers/index.js";
 import { installCadenceOscSidecar } from "../sidecar/installer.js";
 import { AbletonOscSidecar } from "../sidecar/osc-client.js";
 import { runCadenceChat } from "./chat.js";
@@ -58,6 +62,9 @@ const VALUE_FLAGS = new Set([
   "--ref",
   "--bpm",
   "--slice-out",
+  "--file",
+  "--duration",
+  "--question",
   "--target",
   "--once",
   "--sample-dir",
@@ -165,6 +172,8 @@ Usage:
   cadence midi inspect <file.mid> [--json]
   cadence midi export-pack <outDir> [--url U] [--token T] [--demo] [--json]
   cadence audio analyze <file.wav> [--ref <ref.wav>] [--bpm N] [--slice-out <dir>] [--json]
+  cadence audio tap-install [--json]
+  cadence audio listen [--file <file.wav|.mp3>] [--duration 8] [--bpm 120] [--question "..."] [--json]
   cadence producer <init|show> [--json]
   cadence chain list [--json]
   cadence skill <list|install <slug> <file.md>> [--json]
@@ -612,6 +621,87 @@ async function main(): Promise<void> {
       console.log(analysis.summary);
       if (comparison) console.log("Ref Recommendations:\n  " + (comparison.recommendations.join("\n  ") || "(balanced)"));
       if (sliceResult) console.log(`Wrote ${sliceResult.slices.length} slices -> ${sliceOut}`);
+    }
+    return;
+  }
+
+  if (cmd === "audio" && sub === "tap-install") {
+    const res = await installAudioTapHelper(cfgMgr.storageDir);
+    if (asJson) {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log(`Installed macOS CoreAudio Tap helper -> ${res.appDir}`);
+      console.log("Note: On first capture, grant macOS System Settings -> Privacy & Security -> Screen & System Audio Recording access if prompted.");
+    }
+    return;
+  }
+
+  if (cmd === "audio" && sub === "listen") {
+    const { config } = cfgMgr.load();
+    const filePath = strFlag("--file") ?? positionals[2];
+    const durationSec = Number(strFlag("--duration") ?? 8);
+    const bpm = Number(strFlag("--bpm") ?? 120);
+    const question =
+      strFlag("--question") ??
+      "Listen closely to this music clip. Critique low-end punch, drum pocket, harmonic tuning, timbre realism, and mix balance, with concrete Ableton fixes.";
+
+    const host = createDemoLiveHost(cfgMgr.storageDir);
+    host.song.tempo = Number.isFinite(bpm) && bpm > 0 ? bpm : 120;
+    const osc = config.oscEnabled ? new AbletonOscSidecar(config) : undefined;
+    try {
+      const cap = await captureAbletonAudio({
+        host,
+        osc,
+        storageDir: cfgMgr.storageDir,
+        source: filePath ? "file" : "ableton_live",
+        filePath,
+        durationSec,
+      });
+
+      let critique: string | null = null;
+      if (!cap.prepared.isSilent && (config.apiKey || config.provider === "ollama" || config.provider === "custom")) {
+        const provider = createProvider(config);
+        const reply = await provider.complete({
+          messages: [
+            {
+              role: "system",
+              content: "You are an expert mixing/mastering engineer and Ableton Live producer listening to captured audio.",
+            },
+            {
+              role: "user",
+              content: cap.dsp ? `${question}\n\nDSP: ${cap.dsp.summary}` : question,
+              audioAttachments: [cap.prepared.attachment],
+            },
+          ],
+        });
+        critique = reply.message.content ?? null;
+      }
+
+      const out = {
+        captureSource: cap.captureSource,
+        wavPath: cap.wavPath,
+        dsp: cap.dsp ? { lufsIntegrated: cap.dsp.lufsIntegrated, truePeakDbtp: cap.dsp.truePeakDbtp, summary: cap.dsp.summary } : null,
+        audioMeta: {
+          format: cap.prepared.attachment.format,
+          sampleRate: cap.prepared.sampleRate,
+          durationSec: cap.prepared.durationSec,
+          peakDb: cap.prepared.peakDb,
+          rmsDb: cap.prepared.rmsDb,
+          isSilent: cap.prepared.isSilent,
+        },
+        ...(cap.warning ? { warning: cap.warning } : {}),
+        ...(critique ? { model: config.model, critique } : {}),
+      };
+      if (asJson) {
+        console.log(JSON.stringify(out, null, 2));
+      } else {
+        console.log(`Captured (${cap.captureSource}): ${cap.wavPath} [${cap.prepared.durationSec}s, peak=${cap.prepared.peakDb}dB, rms=${cap.prepared.rmsDb}dB]`);
+        if (cap.dsp) console.log(cap.dsp.summary);
+        if (cap.warning) console.log(`WARNING: ${cap.warning}`);
+        if (critique) console.log(`\n${config.model} Audio Critique:\n${critique}`);
+      }
+    } finally {
+      osc?.close();
     }
     return;
   }

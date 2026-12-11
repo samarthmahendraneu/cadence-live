@@ -1,11 +1,67 @@
 import type { CadenceConfig } from "../core/config.js";
 import { requestJsonWithRetry } from "./http-client.js";
 import type {
+  AudioAttachment,
   ChatCompletionRequest,
   ChatCompletionResponse,
+  ChatMessage,
   LLMProvider,
   ToolCall,
 } from "./types.js";
+
+export function supportsNativeAudioModel(_provider: string, model: string): boolean {
+  const m = model.trim().toLowerCase();
+  return (
+    /(^|\/)gpt-6\.3/.test(m) ||
+    /gpt-audio|audio-preview/.test(m) ||
+    /gemini-(2\.[05]|3)/.test(m)
+  );
+}
+
+function serializeChatCompletionMessage(msg: ChatMessage): Record<string, unknown> {
+  if (msg.role === "user" && msg.audioAttachments && msg.audioAttachments.length > 0) {
+    const parts: Array<Record<string, unknown>> = [];
+    if (msg.content) {
+      parts.push({ type: "text", text: msg.content });
+    }
+    for (const att of msg.audioAttachments) {
+      parts.push({
+        type: "input_audio",
+        input_audio: { data: att.dataBase64, format: att.format },
+      });
+    }
+    return { role: "user", content: parts };
+  }
+  const out: Record<string, unknown> = {
+    role: msg.role,
+    content: msg.content,
+  };
+  if (msg.tool_calls) out.tool_calls = msg.tool_calls;
+  if (msg.tool_call_id) out.tool_call_id = msg.tool_call_id;
+  if (msg.name) out.name = msg.name;
+  return out;
+}
+
+function serializeResponsesUserContent(
+  text: string | null,
+  audioAttachments?: AudioAttachment[],
+): string | Array<Record<string, unknown>> {
+  if (!audioAttachments || audioAttachments.length === 0) {
+    return text ?? "";
+  }
+  const parts: Array<Record<string, unknown>> = [];
+  if (text) {
+    parts.push({ type: "input_text", text });
+  }
+  for (const att of audioAttachments) {
+    const mime = att.format === "mp3" ? "audio/mpeg" : "audio/wav";
+    parts.push({
+      type: "input_audio",
+      audio_url: `data:${mime};base64,${att.dataBase64}`,
+    });
+  }
+  return parts;
+}
 
 interface OpenAiRawResponse {
   model?: string;
@@ -72,7 +128,10 @@ export class OpenAICompatProvider implements LLMProvider {
         continue;
       }
       if (msg.role === "user") {
-        input.push({ role: "user", content: msg.content ?? "" });
+        input.push({
+          role: "user",
+          content: serializeResponsesUserContent(msg.content, msg.audioAttachments),
+        });
         continue;
       }
       if (msg.role === "assistant") {
@@ -190,15 +249,19 @@ export class OpenAICompatProvider implements LLMProvider {
     }
 
     const hasTools = Boolean(req.tools && req.tools.length > 0);
-    // Reasoning Sol models reject function tools with reasoning_effort on /v1/chat/completions
-    // (including reasoning_effort='none') and require OpenAI's /v1/responses API.
-    if (hasTools && /(^|\/)gpt-6\.\d+-sol\b/i.test(this.model)) {
+    const hasAudio = req.messages.some((m) => Boolean(m.audioAttachments && m.audioAttachments.length > 0));
+    // Reasoning Sol & multimodal Astra models (gpt-6.x) route through OpenAI's /v1/responses API
+    // when function tools or native input_audio parts are attached.
+    if (
+      (hasTools && /(^|\/)gpt-6\.\d+-(sol|astra)\b/i.test(this.model)) ||
+      (hasAudio && /(^|\/)gpt-6\.\d+/i.test(this.model))
+    ) {
       return this.completeViaResponses(req, headers);
     }
 
     const body: Record<string, unknown> = {
       model: this.model,
-      messages: req.messages,
+      messages: req.messages.map(serializeChatCompletionMessage),
     };
     if (hasTools) {
       body.tools = req.tools;

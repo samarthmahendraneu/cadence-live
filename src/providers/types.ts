@@ -1,5 +1,12 @@
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
+export interface AudioAttachment {
+  dataBase64: string;
+  format: "wav" | "mp3";
+  label?: string;
+  durationSec?: number;
+}
+
 export interface ToolCall {
   id: string;
   type: "function";
@@ -15,6 +22,7 @@ export interface ChatMessage {
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   name?: string;
+  audioAttachments?: AudioAttachment[];
 }
 
 export interface ToolDef {
