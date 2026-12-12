@@ -23,6 +23,8 @@ export interface AgentRunResult {
   steps: number;
   usage: TokenUsage;
   aborted: boolean;
+  hitIterationLimit?: boolean;
+  maxIterations?: number;
 }
 
 export function safeParseToolArguments(raw: string): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
@@ -60,7 +62,7 @@ export async function runAgent(opts: {
 
   for (let iter = 0; iter < maxIterations; iter++) {
     if (opts.signal?.aborted) {
-      return { summary: null, steps: iter, usage, aborted: true };
+      return { summary: null, steps: iter, usage, aborted: true, hitIterationLimit: false, maxIterations };
     }
 
     const tool_choice = iter === 0 && (opts.requireFirstTool ?? true) ? "required" : "auto";
@@ -74,7 +76,7 @@ export async function runAgent(opts: {
       });
     } catch (err) {
       if (opts.signal?.aborted || (err instanceof Error && err.message === "Request aborted")) {
-        return { summary: null, steps: iter, usage, aborted: true };
+        return { summary: null, steps: iter, usage, aborted: true, hitIterationLimit: false, maxIterations };
       }
       throw err;
     }
@@ -87,6 +89,8 @@ export async function runAgent(opts: {
         steps: iter,
         usage,
         aborted: false,
+        hitIterationLimit: false,
+        maxIterations,
       };
     }
 
@@ -100,7 +104,7 @@ export async function runAgent(opts: {
 
     for (const call of calls) {
       if (opts.signal?.aborted) {
-        return { summary: null, steps: iter + 1, usage, aborted: true };
+        return { summary: null, steps: iter + 1, usage, aborted: true, hitIterationLimit: false, maxIterations };
       }
 
       const tool = opts.tools.find((t) => t.def.function.name === call.function.name);
@@ -153,6 +157,8 @@ export async function runAgent(opts: {
     steps: maxIterations,
     usage,
     aborted: false,
+    hitIterationLimit: true,
+    maxIterations,
   };
 }
 

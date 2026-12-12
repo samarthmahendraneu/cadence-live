@@ -143,12 +143,14 @@ export async function fillArrangementSelectionCommand(
   }
 
   const prompt = await askPromptDialog(runtime, {
-    title: `Cadence — Fill Selection (${sel.lanes.length} track(s))`,
-    subtitle: `Beats ${sel.timeStart}–${sel.timeEnd} (${duration} beats)`,
+    title: "Fill selection",
+    subtitle: `${sel.lanes.length} ${sel.lanes.length === 1 ? "track" : "tracks"} · Beats ${sel.timeStart}–${sel.timeEnd} (${duration} beats)`,
+    submitLabel: "Fill selection",
+    placeholder: "Describe how the selected tracks should play together…",
     hints: [
-      "Write complementary parts locked to any audio transients",
-      "Build a dense drop section across selected tracks",
-      "Create sparse call-and-response phrases",
+      { label: "Lock to transients", prompt: "Write complementary parts locked to any audio transients" },
+      { label: "Dense drop section", prompt: "Build a dense drop section across selected tracks" },
+      { label: "Call-and-response", prompt: "Create sparse call-and-response phrases" },
     ],
     openSettingsHandler: () => settingsCommand(runtime),
   });
@@ -275,9 +277,15 @@ export async function fillClipSlotSelectionCommand(
   if (slots.length === 0) throw new Error("Select one or more Session View clip slots first.");
 
   const prompt = await askPromptDialog(runtime, {
-    title: `Cadence — Fill ${slots.length} Session Slot(s)`,
-    subtitle: "Generates role-aware Session View loops",
-    hints: ["4-bar groove idea", "Sparse moody chord progression", "Driving bassline loop"],
+    title: `Fill ${slots.length} session ${slots.length === 1 ? "slot" : "slots"}`,
+    subtitle: "Role-aware Session View loops",
+    submitLabel: "Fill slots",
+    placeholder: "Describe the loop groove, harmony, or energy…",
+    hints: [
+      { label: "4-bar groove", prompt: "4-bar groove idea" },
+      { label: "Moody chords", prompt: "Sparse moody chord progression" },
+      { label: "Driving bassline", prompt: "Driving bassline loop" },
+    ],
     openSettingsHandler: () => settingsCommand(runtime),
   });
   if (!prompt) return;

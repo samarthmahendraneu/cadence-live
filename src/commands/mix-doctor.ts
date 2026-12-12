@@ -145,12 +145,14 @@ export async function mixDoctorCommand(runtime: CommandRuntime): Promise<void> {
   }
 
   const prompt = await askPromptDialog(runtime, {
-    title: "Cadence — Mix & Gain-Stage Doctor v2",
-    subtitle: "Inspects mixer levels, all sends, LUFS/True Peak, stereo correlation, & cross-track masking",
+    title: "Mix & gain-stage doctor",
+    subtitle: "Mixer levels · sends · LUFS/True Peak · stereo phase & masking",
+    submitLabel: "Analyze & mix",
+    placeholder: "Describe headroom targets, panning, or balance goals…",
     hints: [
-      "Balance headroom (-6 dBTP target), pan percussion wide, dial Return A/B sends",
-      "Resolve sub/kick/low-mid frequency masking and carve vocal space",
-      "Glue the Main bus gently while keeping stereo phase mono-safe",
+      { label: "-6 dBTP headroom", prompt: "Balance headroom (-6 dBTP target), pan percussion wide, dial Return A/B sends" },
+      { label: "Carve low-mid masking", prompt: "Resolve sub/kick/low-mid frequency masking and carve vocal space" },
+      { label: "Glue main bus", prompt: "Glue the Main bus gently while keeping stereo phase mono-safe" },
     ],
     openSettingsHandler: () => settingsCommand(runtime),
   });

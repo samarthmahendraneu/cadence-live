@@ -87,12 +87,16 @@ test("v2 Studio Agent detects manual Live edits, enforces Plan vs Execute, and d
   const tracksBefore = host.song.tracks.length;
   const planRes = await agent.runTurn({ prompt: "Plan adding a bass track", mode: "plan" });
   assert.equal(planRes.mode, "plan");
+  assert.equal(planRes.outcome, "plan_ready");
+  assert.equal(planRes.hitIterationLimit, false);
   assert.equal(planRes.snapshotId, null);
   assert.equal(host.song.tracks.length, tracksBefore);
 
   // 2. Execute mode creates track + captures snapshot + emits diff
   const execRes = await agent.runTurn({ prompt: "Add an Acid Bass track with Drift", mode: "execute" });
   assert.equal(execRes.mode, "execute");
+  assert.equal(execRes.outcome, "completed");
+  assert.equal(execRes.hitIterationLimit, false);
   assert.ok(execRes.snapshotId);
   assert.equal(host.song.tracks.length, tracksBefore + 1);
   assert.equal(execRes.diff.hasChanges, true);
@@ -152,8 +156,24 @@ test("v2 Web Studio, REST chat/diff/AB/MIDI routes, and built cadence CLI v2 com
     assert.equal(studioRes.status, 200);
     const html = await studioRes.text();
     assert.match(html, /Cadence Web Studio/);
+    assert.match(html, /Apply to Live/);
+    assert.match(html, /Arrangement/);
     assert.equal(html.includes(cfg.bridgeAdminToken), false);
     assert.equal(html.includes(cfg.bridgeReadOnlyToken), false);
+
+    // 1b. Tracks endpoint returns lightweight real MIDI noteCount + notesPreview for Arrangement Preview
+    const tracksRes = await fetch(`${url}/api/v1/tracks`, {
+      headers: { Authorization: `Bearer ${cfg.bridgeReadOnlyToken}` },
+    });
+    assert.equal(tracksRes.status, 200);
+    const tracksBody = (await tracksRes.json()) as {
+      tracks: Array<{ kind: string; clips: Array<{ kind: string; noteCount?: number; notesPreview?: unknown[] }> }>;
+    };
+    const midiClip = tracksBody.tracks.flatMap((t) => t.clips).find((c) => c.kind === "midi");
+    assert.ok(midiClip);
+    assert.equal(typeof midiClip.noteCount, "number");
+    assert.ok(Array.isArray(midiClip.notesPreview));
+    assert.ok((midiClip.notesPreview?.length ?? 0) > 0);
 
     // 2. Read-only token can read Studio endpoints and run Plan chat, but is blocked from Execute & A/B
     const roChatDeny = await fetch(`${url}/api/v1/chat`, {
@@ -222,4 +242,53 @@ test("v2 Web Studio, REST chat/diff/AB/MIDI routes, and built cadence CLI v2 com
     await srv.stop();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("v2 Studio Agent reports stopped_step_limit honestly when maxIterations is exhausted", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-limit-"));
+  const host = createDemoLiveHost(tmp);
+  const snapshots = new SnapshotStore(tmp);
+  const skills = new SkillRegistry(tmp);
+
+  const alwaysToolProvider: LLMProvider = {
+    id: "mock",
+    model: "mock-loop",
+    async complete(): Promise<ChatCompletionResponse> {
+      return {
+        message: {
+          content: null,
+          tool_calls: [
+            {
+              id: "tc_loop",
+              type: "function",
+              function: {
+                name: "create_midi_track",
+                arguments: JSON.stringify({ name: "Extra Track" }),
+              },
+            },
+          ],
+        },
+        usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      };
+    },
+  };
+
+  const agent = new CadenceSessionAgent({
+    host,
+    snapshots,
+    skills,
+    storageDir: tmp,
+    getConfig: () => createDefaultConfig(),
+    providerOverride: alwaysToolProvider,
+  });
+
+  const res = await agent.runTurn({ prompt: "Keep building", mode: "execute", maxIterations: 1 });
+  assert.equal(res.outcome, "stopped_step_limit");
+  assert.equal(res.hitIterationLimit, true);
+  assert.equal(res.maxIterations, 1);
+  assert.equal(res.steps, 1);
+  assert.equal(res.diff.hasChanges, true);
+  assert.ok(res.snapshotId);
+
+  fs.rmSync(tmp, { recursive: true, force: true });
 });

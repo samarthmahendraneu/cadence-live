@@ -30,6 +30,8 @@ import {
 
 export type AgentMode = "plan" | "execute";
 
+export type AgentRunOutcome = "completed" | "stopped_step_limit" | "plan_ready" | "aborted";
+
 export interface AgentToolTraceEntry {
   name: string;
   readOnly: boolean;
@@ -41,6 +43,9 @@ export interface AgentToolTraceEntry {
 export interface SessionAgentTurnResult {
   reply: string;
   mode: AgentMode;
+  outcome: AgentRunOutcome;
+  hitIterationLimit: boolean;
+  maxIterations: number;
   steps: number;
   aborted: boolean;
   snapshotId: string | null;
@@ -277,15 +282,25 @@ export class CadenceSessionAgent {
       { role: "user", content: userMessageContent },
     ];
 
+    const maxIterations = input.maxIterations ?? (requestedMode === "plan" ? 5 : 20);
     const res = await runAgent({
       provider,
       messages,
       tools: agentTools,
-      maxIterations: input.maxIterations ?? (requestedMode === "plan" ? 5 : 20),
+      maxIterations,
       requireFirstTool: false,
       signal: input.signal,
       onProgress: (label) => input.onEvent?.({ type: "thinking", label }),
     });
+
+    const hitIterationLimit = Boolean(res.hitIterationLimit);
+    const outcome: AgentRunOutcome = res.aborted
+      ? "aborted"
+      : hitIterationLimit
+        ? "stopped_step_limit"
+        : requestedMode === "plan"
+          ? "plan_ready"
+          : "completed";
 
     const turnEndState = await captureLightState(this.opts.host);
     const diff = diffSessionStates(turnStartState, turnEndState);
@@ -314,6 +329,9 @@ export class CadenceSessionAgent {
     return {
       reply: replyText,
       mode: requestedMode,
+      outcome,
+      hitIterationLimit,
+      maxIterations,
       steps: res.steps,
       aborted: res.aborted,
       snapshotId,

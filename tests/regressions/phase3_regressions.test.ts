@@ -29,6 +29,15 @@ test("P0 regression: injectUiData does not expand $-patterns or break on undefin
 
   const undefHtml = injectUiData(UI_TEMPLATES.report, undefined);
   assert.match(undefHtml, /window\.__CADENCE_DATA__ = null;/);
+
+  const promptHtml = injectUiData(UI_TEMPLATES.prompt, {
+    title: "Generate 3 takes",
+    subtitle: "Rubber • Mono · 16 beats · Ableton Take Lanes",
+    submitLabel: "Generate 3 takes",
+    hints: [{ label: "Melodic variations", prompt: "3 distinct melodic variations" }],
+  });
+  assert.match(promptHtml, /"submitLabel":"Generate 3 takes"/);
+  assert.match(promptHtml, /"label":"Melodic variations"/);
 });
 
 test("P1 regression: ConfigManager never persists env secrets, validates fields, and masks short tokens", () => {

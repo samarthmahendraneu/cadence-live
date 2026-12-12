@@ -37,12 +37,14 @@ export async function soundDesignDeviceCommand(
     : "";
 
   const prompt = await askPromptDialog(runtime, {
-    title: `Cadence — Sound Design: ${device.name}`,
-    subtitle: `Track: "${parentTrack?.name ?? "Unknown"}"${sampleInfo ? ` · ${sampleInfo}` : ""}`,
+    title: `Sound design · ${device.name}`,
+    subtitle: `${parentTrack?.name ?? "Track"}${sampleInfo ? ` · ${sampleInfo}` : ""}`,
+    submitLabel: "Apply sound",
+    placeholder: "Describe the tone, envelope, filter, or texture…",
     hints: [
-      "Make it warmer, dustier, and slightly filtered",
-      "Punchier transient attack with tighter release",
-      "Lush ambient pad with slow fade-in",
+      { label: "Warm & dusty", prompt: "Make it warmer, dustier, and slightly filtered" },
+      { label: "Punchier attack", prompt: "Punchier transient attack with tighter release" },
+      { label: "Lush ambient pad", prompt: "Lush ambient pad with slow fade-in" },
     ],
     openSettingsHandler: () => settingsCommand(runtime),
   });
@@ -111,13 +113,16 @@ export async function soundDesignTrackCommand(
   const track: LiveTrack = target.track;
   const song = runtime.host.song;
 
+  const devCount = track.devices.length;
   const prompt = await askPromptDialog(runtime, {
-    title: `Cadence — Design Sound Chain: "${track.name}"`,
-    subtitle: `${track.kind.toUpperCase()} track · ${track.devices.length} device(s) (can insert/delete/duplicate/tune FX)`,
+    title: "Design sound chain",
+    subtitle: `${track.name} · ${track.kind.toUpperCase()} · ${devCount} ${devCount === 1 ? "device" : "devices"}`,
+    submitLabel: "Apply chain",
+    placeholder: "Describe the EQ, dynamics, saturation, or space…",
     hints: [
-      "Add a clean low-cut EQ and subtle glue compression",
-      "Make it warmer with Saturator + lush Reverb",
-      "Carve out 300 Hz mud and brighten air above 8 kHz",
+      { label: "Low-cut + glue", prompt: "Add a clean low-cut EQ and subtle glue compression" },
+      { label: "Warm saturator + reverb", prompt: "Make it warmer with Saturator + lush Reverb" },
+      { label: "Carve 300 Hz + air", prompt: "Carve out 300 Hz mud and brighten air above 8 kHz" },
     ],
     openSettingsHandler: () => settingsCommand(runtime),
   });

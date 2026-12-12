@@ -38,12 +38,14 @@ export async function rearrangeArrangementCommand(runtime: CommandRuntime): Prom
   }
 
   const prompt = await askPromptDialog(runtime, {
-    title: "Cadence — Rearrange Clips",
-    subtitle: "Matches clips by unique Handle ID, previews moves, and auto-snapshots before moving",
+    title: "Rearrange clips",
+    subtitle: "Previews clip moves and saves a snapshot before applying",
+    submitLabel: "Plan moves",
+    placeholder: "Describe the section order or clip spacing…",
     hints: [
-      "Structure as Intro (4 bars) -> Verse (8 bars) -> Drop/Chorus (8 bars)",
-      "Move the main loop to start at bar 9 after a 4-bar intro",
-      "Compact gaps between clips cleanly",
+      { label: "Intro → Verse → Drop", prompt: "Structure as Intro (4 bars) -> Verse (8 bars) -> Drop/Chorus (8 bars)" },
+      { label: "4-bar intro", prompt: "Move the main loop to start at bar 9 after a 4-bar intro" },
+      { label: "Compact gaps", prompt: "Compact gaps between clips cleanly" },
     ],
     openSettingsHandler: () => settingsCommand(runtime),
   });
@@ -227,12 +229,14 @@ export async function buildArrangementCommand(runtime: CommandRuntime): Promise<
   }
 
   const prompt = await askPromptDialog(runtime, {
-    title: "Cadence — Build Full Arrangement",
-    subtitle: "Generates multi-section clips AND places real Cue Points in Ableton Live",
+    title: "Build arrangement",
+    subtitle: "Multi-section clips & Ableton Cue Points",
+    submitLabel: "Build arrangement",
+    placeholder: "Describe the sections, energy arc, and transitions…",
     hints: [
-      "Intro (4 bars) -> Verse (8 bars) -> Chorus (8 bars) -> Outro (4 bars)",
-      "Build tension slowly: drums enter on Verse, full energy on Drop",
-      "Minimal 24-bar groove with dynamic breakdown",
+      { label: "Full song arc", prompt: "Intro (4 bars) -> Verse (8 bars) -> Chorus (8 bars) -> Outro (4 bars)" },
+      { label: "Slow tension build", prompt: "Build tension slowly: drums enter on Verse, full energy on Drop" },
+      { label: "24-bar groove", prompt: "Minimal 24-bar groove with dynamic breakdown" },
     ],
     openSettingsHandler: () => settingsCommand(runtime),
   });

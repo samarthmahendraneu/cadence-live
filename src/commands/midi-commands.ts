@@ -58,11 +58,23 @@ export async function editClipCommand(runtime: CommandRuntime, arg: unknown): Pr
   const drumMode = parentTrack ? isDrumTrack(parentTrack) : false;
 
   const prompt = await askPromptDialog(runtime, {
-    title: `Cadence — Edit "${clip.name}"`,
-    subtitle: `${drumMode ? "Drum" : "Melodic"} clip (${clip.duration.toFixed(1)} beats)`,
+    title: `Edit "${clip.name}"`,
+    subtitle: `${drumMode ? "Drum" : "Melodic"} clip · ${clip.duration.toFixed(1)} beats`,
+    submitLabel: "Apply edits",
+    placeholder: drumMode
+      ? "Describe groove tweaks, ghost notes, fills, or feel changes…"
+      : "Describe harmony, phrasing, velocity, or rhythm edits…",
     hints: drumMode
-      ? ["Add ghost snares & hi-hat rolls", "Switch to half-time feel", "Add bar 4 fill"]
-      : ["Add 7th/9th extensions", "Make melody sparser with rests", "Humanize velocities"],
+      ? [
+          { label: "Ghost snares & rolls", prompt: "Add ghost snares & hi-hat rolls" },
+          { label: "Half-time feel", prompt: "Switch to half-time feel" },
+          { label: "Bar 4 fill", prompt: "Add bar 4 fill" },
+        ]
+      : [
+          { label: "7th/9th extensions", prompt: "Add 7th/9th extensions" },
+          { label: "Sparser melody", prompt: "Make melody sparser with rests" },
+          { label: "Humanize velocities", prompt: "Humanize velocities" },
+        ],
     openSettingsHandler: () => settingsCommand(runtime),
   });
   if (!prompt) return;
@@ -212,12 +224,25 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
   const sig = getSongTimeSignature(song);
   const bpb = beatsPerBar(sig);
 
+  const devCount = track.devices.length;
   const prompt = await askPromptDialog(runtime, {
-    title: `Cadence — Generate on "${track.name}"`,
-    subtitle: `${track.devices.length} device(s) · ${sig.numerator}/${sig.denominator} @ ${song.tempo.toFixed(0)} BPM`,
+    title: "Generate",
+    subtitle: `${track.name} · ${song.tempo.toFixed(0)} BPM · ${sig.numerator}/${sig.denominator} · ${devCount} ${devCount === 1 ? "device" : "devices"}`,
+    submitLabel: "Generate",
+    placeholder: isDrumTrack(track)
+      ? "Describe the groove, swing, drum feel, or fills…"
+      : "Describe the groove, melody, chords, or bassline…",
     hints: isDrumTrack(track)
-      ? ["Boom bap groove, heavy kick", "Modern trap hats + 808 bounce", "Classic dembow 4-bar beat"]
-      : ["4-bar melodic hook with space", "Warm neo-soul 7th/9th chords", "Sub bass locked to the kick"],
+      ? [
+          { label: "Boom-bap groove", prompt: "Boom bap groove, heavy kick" },
+          { label: "Trap hats + 808", prompt: "Modern trap hats + 808 bounce" },
+          { label: "Dembow 4-bar", prompt: "Classic dembow 4-bar beat" },
+        ]
+      : [
+          { label: "Melodic hook", prompt: "4-bar melodic hook with space" },
+          { label: "Neo-soul 9ths", prompt: "Warm neo-soul 7th/9th chords" },
+          { label: "Locked sub bass", prompt: "Sub bass locked to the kick" },
+        ],
     openSettingsHandler: () => settingsCommand(runtime),
   });
   if (!prompt) return;
@@ -418,12 +443,14 @@ export async function generateTakesCommand(runtime: CommandRuntime, arg: unknown
   const drumMode = isDrumTrack(track);
 
   const prompt = await askPromptDialog(runtime, {
-    title: `Cadence — Generate 3 Takes on "${track.name}"`,
-    subtitle: `Creates 3 distinct variations on native Ableton Take Lanes (${duration} beats)`,
+    title: "Generate 3 takes",
+    subtitle: `${track.name} · ${duration} beats · Ableton Take Lanes`,
+    submitLabel: "Generate 3 takes",
+    placeholder: "Describe the groove, melody, or harmony…",
     hints: [
-      "3 distinct melodic variations (simple, syncopated, soaring)",
-      "3 groove variations (laid-back, busy, minimal)",
-      "3 chord voicing inversions",
+      { label: "Melodic variations", prompt: "3 distinct melodic variations (simple, syncopated, soaring)" },
+      { label: "Groove variations", prompt: "3 groove variations (laid-back, busy, minimal)" },
+      { label: "Chord inversions", prompt: "3 chord voicing inversions" },
     ],
     openSettingsHandler: () => settingsCommand(runtime),
   });
@@ -543,12 +570,14 @@ export async function buildSongCommand(runtime: CommandRuntime): Promise<void> {
   const sig = getSongTimeSignature(song);
 
   const prompt = await askPromptDialog(runtime, {
-    title: "Cadence — Build Multi-Track Song Starter",
-    subtitle: "Creates new MIDI tracks, inserts Live instruments, writes coordinated parts & Cue Points",
+    title: "Build song starter",
+    subtitle: "MIDI tracks · Live instruments · coordinated clips & cue points",
+    submitLabel: "Build song",
+    placeholder: "Describe the genre, tempo, key, and instruments…",
     hints: [
-      "92 BPM soulful boom bap starter: drums, Rhodes chords, sub bass, sparse lead",
-      "126 BPM deep house groove: 4x4 drums, off-beat bass, lush synth stabs",
-      "140 BPM dark trap beat: 808, crisp hats, eerie bell melody",
+      { label: "92 BPM boom-bap", prompt: "92 BPM soulful boom bap starter: drums, Rhodes chords, sub bass, sparse lead" },
+      { label: "126 BPM deep house", prompt: "126 BPM deep house groove: 4x4 drums, off-beat bass, lush synth stabs" },
+      { label: "140 BPM dark trap", prompt: "140 BPM dark trap beat: 808, crisp hats, eerie bell melody" },
     ],
     openSettingsHandler: () => settingsCommand(runtime),
   });

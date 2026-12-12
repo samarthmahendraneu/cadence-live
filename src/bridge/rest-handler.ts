@@ -89,13 +89,42 @@ export async function handleRestRequest(opts: {
           solo: t.solo,
           arm: t.arm,
           devices: t.devices.map((d) => ({ handleId: d.handleId, name: d.name, kind: d.kind })),
-          clips: t.arrangementClips.map((c) => ({
-            handleId: c.handleId,
-            name: c.name,
-            kind: c.kind,
-            startTime: c.startTime,
-            duration: c.duration,
-          })),
+          clips: t.arrangementClips.map((c) => {
+            if (c.kind === "midi") {
+              const notes = (c as LiveMidiClip).notes;
+              const maxPreview = 72;
+              const step = notes.length > maxPreview ? notes.length / maxPreview : 1;
+              const notesPreview: Array<[number, number, number]> = [];
+              for (let i = 0; i < Math.min(notes.length, maxPreview); i++) {
+                const n = notes[Math.floor(i * step)]!;
+                notesPreview.push([
+                  Number(n.startTime.toFixed(3)),
+                  n.pitch,
+                  Number(n.duration.toFixed(3)),
+                ]);
+              }
+              return {
+                handleId: c.handleId,
+                name: c.name,
+                kind: c.kind,
+                startTime: c.startTime,
+                duration: c.duration,
+                color: c.color,
+                muted: c.muted,
+                noteCount: notes.length,
+                notesPreview,
+              };
+            }
+            return {
+              handleId: c.handleId,
+              name: c.name,
+              kind: c.kind,
+              startTime: c.startTime,
+              duration: c.duration,
+              color: c.color,
+              muted: c.muted,
+            };
+          }),
           sessionClipCount: t.clipSlots.filter((s) => s.clip !== null).length,
         })),
       },

@@ -170,12 +170,16 @@ export async function confirmPreviewDialog(
   return Boolean(parsed?.confirmed);
 }
 
+export type PromptHint = string | { label: string; prompt: string };
+
 export async function askPromptDialog(
   runtime: CommandRuntime,
   opts: {
     title: string;
     subtitle: string;
-    hints: string[];
+    hints: PromptHint[];
+    submitLabel?: string;
+    placeholder?: string;
     openSettingsHandler: () => Promise<void>;
   },
 ): Promise<string | null> {
@@ -186,6 +190,8 @@ export async function askPromptDialog(
     const html = injectUiData(UI_TEMPLATES.prompt, {
       title: opts.title,
       subtitle: opts.subtitle,
+      submitLabel: opts.submitLabel,
+      placeholder: opts.placeholder,
       provider: config.provider,
       model: config.model,
       apiKeyConfigured: Boolean(display.apiKeyConfigured),
@@ -194,7 +200,7 @@ export async function askPromptDialog(
       draft,
     });
 
-    const raw = await runtime.host.ui.showModalDialog(safeDataHtmlUrl(html), 480, 340);
+    const raw = await runtime.host.ui.showModalDialog(safeDataHtmlUrl(html), 480, 356);
     const parsed = safeParseModalJson<{ prompt?: string | null; openSettings?: boolean; draft?: string }>(raw);
     if (!parsed) return null;
     if (parsed.openSettings) {
