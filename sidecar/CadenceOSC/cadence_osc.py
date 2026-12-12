@@ -4,8 +4,10 @@ Exposes transport play/stop/loop, Session clip/scene launching, clip automation
 envelopes, and Live Browser preset/VST loading over localhost UDP (11000/11001).
 """
 
+import re
 import socket
 import struct
+import traceback
 import Live
 from _Framework.ControlSurface import ControlSurface
 
@@ -77,6 +79,10 @@ class CadenceOSC(ControlSurface):
         self.recv_port = 11000
         self.send_port = 11001
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        except Exception:
+            pass
         self.sock.setblocking(False)
         self.sock.bind(("127.0.0.1", self.recv_port))
         self.schedule_message(1, self._poll_udp)
@@ -133,42 +139,183 @@ class CadenceOSC(ControlSurface):
             browser.packs,
         ]
 
-    def _search_browser(self, item, needle, depth=0, max_depth=6):
-        if depth > max_depth or item is None:
-            return None
-        name = (getattr(item, "name", "") or "").lower()
-        if getattr(item, "is_loadable", False) and needle in name:
-            return item
-        for child in getattr(item, "children", []):
-            found = self._search_browser(child, needle, depth + 1, max_depth)
-            if found is not None:
-                return found
-        return None
+    def _tokenize(self, text):
+        return [t for t in re.split(r"[^a-z0-9]+", (text or "").lower()) if t]
 
-    def _collect_browser(self, item, needle, results, limit, depth=0, max_depth=5):
+    def _score_browser_item(self, name_lower, path_lower, needle, tokens, category):
+        score = 0
+        if needle and needle in name_lower:
+            score = 100
+        elif tokens:
+            in_name = [t for t in tokens if t in name_lower]
+            if len(in_name) == len(tokens):
+                score = 80
+            else:
+                combined = (path_lower + " " + name_lower).strip()
+                in_combined = [t for t in tokens if t in combined]
+                if len(in_combined) == len(tokens):
+                    score = 60
+                elif len(tokens) > 1 and tokens[-1] in name_lower:
+                    # Fallback when multi-word preset query (e.g. "Glass Bell") has no exact match:
+                    # prefer a real preset matching the primary noun ("bell") + any modifier tokens.
+                    score = 25 + 10 * len(in_name)
+        if score <= 0:
+            return 0
+        is_raw_audio = name_lower.endswith((".wav", ".aif", ".aiff", ".mp3", ".flac", ".ogg"))
+        if category != "samples":
+            if is_raw_audio and category in ("all", "instruments", "plugins", "audio_effects", "midi_effects"):
+                score -= 15
+            elif not is_raw_audio:
+                score += 8
+        return score
+
+    def _search_browser_scored(self, roots, needle, category, max_depth=6, max_nodes=6000):
+        tokens = self._tokenize(needle)
+        best_item = None
+        best_score = 0
+        state = {"visited": 0}
+
+        def walk(item, parent_path, depth):
+            nonlocal best_item, best_score
+            if item is None or depth > max_depth or state["visited"] >= max_nodes or best_score >= 108:
+                return
+            state["visited"] += 1
+            raw_name = getattr(item, "name", "") or ""
+            name_lower = raw_name.lower()
+            if getattr(item, "is_loadable", False):
+                sc = self._score_browser_item(name_lower, parent_path, needle, tokens, category)
+                if sc > best_score:
+                    best_score = sc
+                    best_item = item
+                    if best_score >= 108:
+                        return
+            next_path = (parent_path + " " + name_lower).strip() if name_lower else parent_path
+            for child in getattr(item, "children", []):
+                walk(child, next_path, depth + 1)
+                if state["visited"] >= max_nodes or best_score >= 108:
+                    return
+
+        for root in roots:
+            walk(root, "", 0)
+            if best_score >= 108:
+                break
+        return best_item
+
+    def _collect_browser(self, item, needle, results, limit, depth=0, max_depth=5, parent_path=""):
         if len(results) >= limit or depth > max_depth or item is None:
             return
         name = getattr(item, "name", "") or ""
+        name_lower = name.lower()
+        tokens = self._tokenize(needle)
         if getattr(item, "is_loadable", False):
-            if not needle or needle in name.lower():
+            combined = (parent_path + " " + name_lower).strip()
+            if not tokens or all(t in combined for t in tokens):
                 results.append(name)
                 if len(results) >= limit:
                     return
+        next_path = (parent_path + " " + name_lower).strip() if name_lower else parent_path
         for child in getattr(item, "children", []):
-            self._collect_browser(child, needle, results, limit, depth + 1, max_depth)
+            self._collect_browser(child, needle, results, limit, depth + 1, max_depth, next_path)
             if len(results) >= limit:
                 return
 
+    def _write_arrangement_envelope_via_session_bridge(self, track, clip, param, pts):
+        """
+        Ableton Live 12 only allows Python `create_automation_envelope` on Session View clips.
+        For MIDI arrangement clips, copy the clip into a temporary empty Session slot, write
+        the automation envelope there, duplicate it back onto the Arrangement at the exact
+        start time, and remove the temporary Session clip.
+        """
+        stage = "read_clip"
+        try:
+            if not getattr(clip, "is_midi_clip", False):
+                raise RuntimeError("Arrangement automation bridge only supports MIDI clips; use Session View or device modulation for Audio clips.")
+            empty_slot = None
+            for slot in getattr(track, "clip_slots", []):
+                if getattr(slot, "clip", None) is None:
+                    empty_slot = slot
+                    break
+            if empty_slot is None:
+                raise RuntimeError("No empty Session View clip slot available on track for Arrangement automation bridge.")
+
+            orig_start = float(getattr(clip, "start_time", 0.0))
+            length = max(0.25, float(getattr(clip, "length", 4.0)))
+            orig_name = str(getattr(clip, "name", "") or "")
+            orig_color = getattr(clip, "color", None)
+            orig_looping = bool(getattr(clip, "looping", True))
+            orig_loop_start = float(getattr(clip, "loop_start", 0.0))
+            orig_loop_end = float(getattr(clip, "loop_end", length))
+            notes = list(clip.get_notes_extended(0, 128, 0.0, float(length)))
+
+            stage = "create_tmp"
+            empty_slot.create_clip(float(length))
+            try:
+                tmp_clip = empty_slot.clip
+                if tmp_clip is None:
+                    raise RuntimeError("Session slot did not create temporary clip")
+                tmp_clip.name = orig_name
+                if orig_color is not None:
+                    try:
+                        tmp_clip.color = int(orig_color)
+                    except Exception:
+                        pass
+                try:
+                    tmp_clip.looping = orig_looping
+                    tmp_clip.loop_start = orig_loop_start
+                    tmp_clip.loop_end = orig_loop_end
+                except Exception:
+                    pass
+
+                stage = "copy_notes"
+                if notes:
+                    specs = [
+                        Live.Clip.MidiNoteSpecification(
+                            pitch=int(n.pitch),
+                            start_time=float(n.start_time),
+                            duration=float(n.duration),
+                            velocity=float(n.velocity),
+                            mute=bool(n.mute),
+                            probability=float(getattr(n, "probability", 1.0)),
+                            velocity_deviation=float(getattr(n, "velocity_deviation", 0.0)),
+                            release_velocity=float(getattr(n, "release_velocity", 64.0)),
+                        )
+                        for n in notes
+                    ]
+                    tmp_clip.add_new_notes(tuple(specs))
+
+                stage = "write_env"
+                written = self._write_clip_envelope(tmp_clip, param, pts)
+
+                stage = "duplicate_to_arr"
+                track.duplicate_clip_to_arrangement(tmp_clip, float(orig_start))
+                return written
+            finally:
+                try:
+                    if getattr(empty_slot, "clip", None) is not None:
+                        empty_slot.delete_clip()
+                except Exception:
+                    pass
+        except Exception as exc:
+            raise RuntimeError("[%s] %s" % (stage, str(exc)))
+
+    def _iter_all_devices(self, devices):
+        for d in list(devices or []):
+            yield d
+            for ch in list(getattr(d, "chains", []) or []):
+                for sub in self._iter_all_devices(getattr(ch, "devices", [])):
+                    yield sub
+
     def _resolve_device(self, track, ref):
-        devs = list(getattr(track, "devices", []))
+        top_devs = list(getattr(track, "devices", []))
         if isinstance(ref, int) or (isinstance(ref, str) and ref.strip().isdigit()):
             idx = int(ref)
-            return devs[idx] if 0 <= idx < len(devs) else None
+            return top_devs[idx] if 0 <= idx < len(top_devs) else None
         needle = str(ref or "").strip().lower()
-        for d in devs:
+        all_devs = list(self._iter_all_devices(top_devs))
+        for d in all_devs:
             if (getattr(d, "name", "") or "").lower() == needle:
                 return d
-        for d in devs:
+        for d in all_devs:
             if needle in (getattr(d, "name", "") or "").lower():
                 return d
         return None
@@ -188,16 +335,30 @@ class CadenceOSC(ControlSurface):
         return None
 
     def _write_clip_envelope(self, clip, param, pts):
+        if hasattr(clip, "clear_envelope"):
+            try:
+                clip.clear_envelope(param)
+            except Exception:
+                pass
         env = clip.automation_envelope(param)
         if env is None:
             if hasattr(clip, "create_automation_envelope"):
                 env = clip.create_automation_envelope(param)
             else:
                 env = clip.create_envelope(param)
+        clip_len = max(0.25, float(getattr(clip, "length", 4.0)))
+        raw_vals = [float(pts[idx + 1]) for idx in range(0, len(pts) - 1, 2)]
+        pmin = float(param.min)
+        pmax = float(param.max)
+        prange = pmax - pmin
+        # If caller sent normalized 0..1 SDK values for a wide-range LOM parameter, scale cleanly
+        is_normalized = bool(raw_vals) and prange > 1.5 and all(0.0 <= v <= 1.0 for v in raw_vals)
         pairs = []
         for idx in range(0, len(pts) - 1, 2):
-            t_beat = max(0.0, float(pts[idx]))
-            val = max(param.min, min(param.max, float(pts[idx + 1])))
+            t_beat = max(0.0, min(clip_len - 0.0625, float(pts[idx])))
+            raw_v = float(pts[idx + 1])
+            mapped_v = (pmin + raw_v * prange) if is_normalized else raw_v
+            val = max(pmin, min(pmax, mapped_v))
             pairs.append((t_beat, val))
         if not pairs:
             return 0
@@ -269,46 +430,81 @@ class CadenceOSC(ControlSurface):
             if 0 <= si < len(song.scenes):
                 song.scenes[si].fire()
         elif addr == "/cadence/clip/set_automation" and len(args) >= 6:
-            ti, ci, di, pi = int(args[0]), int(args[1]), int(args[2]), int(args[3])
-            pts = args[4:]
-            track = song.tracks[ti]
-            clip = track.clip_slots[ci].clip
-            param = track.devices[di].parameters[pi]
-            written = self._write_clip_envelope(clip, param, pts)
-            self._reply("/cadence/clip/set_automation", [1, written])
+            try:
+                ti, ci, di, pi = int(args[0]), int(args[1]), int(args[2]), int(args[3])
+                pts = args[4:]
+                if ti < 0 or ti >= len(song.tracks):
+                    self._reply("/cadence/clip/set_automation", [0, 0, "Track index out of range"])
+                    return
+                track = song.tracks[ti]
+                if ci < 0 or ci >= len(track.clip_slots) or track.clip_slots[ci].clip is None:
+                    self._reply("/cadence/clip/set_automation", [0, 0, "Session clip slot is empty"])
+                    return
+                clip = track.clip_slots[ci].clip
+                if di < 0 or di >= len(track.devices):
+                    self._reply("/cadence/clip/set_automation", [0, 0, "Device index out of range"])
+                    return
+                dev = track.devices[di]
+                if pi < 0 or pi >= len(dev.parameters):
+                    self._reply("/cadence/clip/set_automation", [0, 0, "Parameter index out of range"])
+                    return
+                param = dev.parameters[pi]
+                written = self._write_clip_envelope(clip, param, pts)
+                self._reply("/cadence/clip/set_automation", [1, written, ""])
+            except Exception as exc:
+                self._reply("/cadence/clip/set_automation", [0, 0, str(exc)])
         elif addr == "/cadence/arrangement/set_automation" and len(args) >= 6:
-            ti, ci = int(args[0]), int(args[1])
-            dev_ref, param_ref = args[2], args[3]
-            pts = args[4:]
-            track = song.tracks[ti]
-            arr_clips = list(getattr(track, "arrangement_clips", []))
-            if ci < 0 or ci >= len(arr_clips):
-                self._reply("/cadence/arrangement/set_automation", [0, 0])
-                return
-            clip = arr_clips[ci]
-            device = self._resolve_device(track, dev_ref)
-            param = self._resolve_param(device, param_ref) if device is not None else None
-            if param is None:
-                self._reply("/cadence/arrangement/set_automation", [0, 0])
-                return
-            written = self._write_clip_envelope(clip, param, pts)
-            self._reply("/cadence/arrangement/set_automation", [1, written])
+            try:
+                ti, ci = int(args[0]), int(args[1])
+                dev_ref, param_ref = args[2], args[3]
+                pts = args[4:]
+                if ti < 0 or ti >= len(song.tracks):
+                    self._reply("/cadence/arrangement/set_automation", [0, 0, "Track index out of range"])
+                    return
+                track = song.tracks[ti]
+                arr_clips = list(getattr(track, "arrangement_clips", []))
+                if ci < 0 or ci >= len(arr_clips):
+                    self._reply("/cadence/arrangement/set_automation", [0, 0, "Arrangement clip index out of range"])
+                    return
+                clip = arr_clips[ci]
+                device = self._resolve_device(track, dev_ref)
+                param = self._resolve_param(device, param_ref) if device is not None else None
+                if param is None:
+                    self._reply("/cadence/arrangement/set_automation", [0, 0, "Device or parameter not found on track"])
+                    return
+                track_name = str(getattr(track, "name", "") or "")
+                clip_name = str(getattr(clip, "name", "") or "")
+                param_name = str(getattr(param, "name", "") or "")
+                try:
+                    written = self._write_clip_envelope(clip, param, pts)
+                except Exception as direct_exc:
+                    if "session clip" in str(direct_exc).lower():
+                        written = self._write_arrangement_envelope_via_session_bridge(track, clip, param, pts)
+                    else:
+                        raise direct_exc
+                self.log_message("[CadenceOSC] Arrangement automation written: track=%s clip=%s param=%s points=%d" % (track_name, clip_name, param_name, written))
+                self._reply("/cadence/arrangement/set_automation", [1, written, ""])
+            except Exception as exc:
+                self.log_message("[CadenceOSC] Arrangement automation error: %s\n%s" % (str(exc), traceback.format_exc()))
+                self._reply("/cadence/arrangement/set_automation", [0, 0, str(exc)])
         elif addr == "/cadence/browser/load" and len(args) >= 2:
-            ti = int(args[0])
-            needle = str(args[1]).strip().lower()
-            category = str(args[2]).strip().lower() if len(args) >= 3 else "all"
-            if 0 <= ti < len(song.tracks):
-                song.view.selected_track = song.tracks[ti]
-            browser = self.application().browser
-            match = None
-            for r in self._browser_roots(category):
-                match = self._search_browser(r, needle)
+            try:
+                ti = int(args[0])
+                needle = str(args[1]).strip().lower()
+                category = str(args[2]).strip().lower() if len(args) >= 3 else "all"
+                if ti == -1:
+                    song.view.selected_track = song.master_track
+                elif 0 <= ti < len(song.tracks):
+                    song.view.selected_track = song.tracks[ti]
+                browser = self.application().browser
+                match = self._search_browser_scored(self._browser_roots(category), needle, category)
                 if match is not None:
-                    break
-            if match is not None:
-                browser.load_item(match)
-                self._reply("/cadence/browser/load", [1, match.name])
-            else:
+                    browser.load_item(match)
+                    self._reply("/cadence/browser/load", [1, match.name])
+                else:
+                    self._reply("/cadence/browser/load", [0, ""])
+            except Exception as exc:
+                self.log_message("[CadenceOSC] browser/load error: %s" % str(exc))
                 self._reply("/cadence/browser/load", [0, ""])
         elif addr == "/cadence/browser/list":
             category = str(args[0]).strip().lower() if len(args) >= 1 else "plugins"

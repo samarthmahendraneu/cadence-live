@@ -50,6 +50,16 @@ final class WavFileWriter {
       return
     }
 
+    // If the aggregate device includes an input-capable sub-device plus our stereo tap,
+    // the sub-tap buffer appears after the sub-device input buffers with mNumberChannels >= 2.
+    if let tapBuf = list.last(where: { $0.mNumberChannels >= 2 && $0.mData != nil }),
+       let mData = tapBuf.mData {
+      let floatPtr = mData.assumingMemoryBound(to: Float.self)
+      let sampleCount = Int(tapBuf.mDataByteSize) / MemoryLayout<Float>.size
+      appendInterleavedFloat(frames: floatPtr, totalSamples: sampleCount)
+      return
+    }
+
     // Non-interleaved buffers (one AudioBuffer per channel)
     let chCount = list.count
     guard let first = list.first else { return }
@@ -162,19 +172,28 @@ func getProcessObjectList() -> [AudioObjectID] {
 func findAbletonAudioProcessObject(targetHint: String) -> (AudioObjectID, pid_t)? {
   let needle = targetHint.lowercased()
   let objs = getProcessObjectList()
+  var matches: [(AudioObjectID, pid_t, Bool)] = []
   for obj in objs {
     let (_, pid) = getAudioObjectProperty(obj, selector: kAudioProcessPropertyPID, defaultVal: pid_t(0))
     let bundle = getProcessBundleID(objectID: obj)?.lowercased() ?? ""
-    if bundle.contains("com.ableton.live") || (!needle.isEmpty && bundle.contains(needle)) {
-      return (obj, pid)
-    }
-    if pid > 0, let app = NSRunningApplication(processIdentifier: pid) {
+    var matched = bundle.contains("com.ableton.live") || (!needle.isEmpty && bundle.contains(needle))
+    if !matched, pid > 0, let app = NSRunningApplication(processIdentifier: pid) {
       let name = app.localizedName?.lowercased() ?? ""
       let bid = app.bundleIdentifier?.lowercased() ?? ""
       if bid.contains("com.ableton.live") || name == "live" || (!needle.isEmpty && name.contains(needle)) {
-        return (obj, pid)
+        matched = true
       }
     }
+    if matched {
+      let (_, runningOut) = getAudioObjectProperty(obj, selector: kAudioProcessPropertyIsRunningOutput, defaultVal: UInt32(0))
+      matches.append((obj, pid, runningOut != 0))
+    }
+  }
+  if let active = matches.first(where: { $0.2 }) {
+    return (active.0, active.1)
+  }
+  if let first = matches.first {
+    return (first.0, first.1)
   }
   return nil
 }
@@ -204,11 +223,14 @@ final class CoreAudioTapRecorder {
   private var ioProcID: AudioDeviceIOProcID?
   private var writer: WavFileWriter?
 
-  func record(outPath: String, durationSec: Double, processHint: String, globalFallback: Bool) throws -> (mode: String, sampleRate: UInt32, channels: UInt16) {
+  func record(outPath: String, durationSec: Double, processHint: String, globalFallback: Bool, globalOnly: Bool) throws -> (mode: String, sampleRate: UInt32, channels: UInt16) {
     let desc: CATapDescription
     let modeLabel: String
 
-    if let (procObj, pid) = findAbletonAudioProcessObject(targetHint: processHint) {
+    if globalOnly {
+      desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+      modeLabel = "global_tap"
+    } else if let (procObj, pid) = findAbletonAudioProcessObject(targetHint: processHint) {
       desc = CATapDescription(stereoMixdownOfProcesses: [procObj])
       modeLabel = "process_tap(pid=\(pid))"
     } else if globalFallback {
@@ -276,7 +298,18 @@ final class CoreAudioTapRecorder {
       throw TapError.message("AudioHardwareCreateAggregateDevice failed (OSStatus \(status))")
     }
 
-    let wavWriter = try WavFileWriter(path: outPath, sampleRate: sampleRate, channels: channels)
+    // Read actual aggregate nominal sample rate (e.g. 44100 Hz on MacBook Pro Speakers)
+    // so the WAV header matches the hardware clock instead of assuming 48000 Hz.
+    let (srStatus, aggSampleRate) = getAudioObjectProperty(
+      aggregateID,
+      selector: kAudioDevicePropertyNominalSampleRate,
+      defaultVal: Float64(0)
+    )
+    let actualSampleRate: UInt32 = (srStatus == noErr && aggSampleRate > 0)
+      ? UInt32(aggSampleRate.rounded())
+      : sampleRate
+
+    let wavWriter = try WavFileWriter(path: outPath, sampleRate: actualSampleRate, channels: channels)
     self.writer = wavWriter
 
     let ioCallback: AudioDeviceIOProc = { _, _, inInputData, _, _, _, inClientData in
@@ -298,7 +331,7 @@ final class CoreAudioTapRecorder {
     }
 
     Thread.sleep(forTimeInterval: max(0.5, min(30.0, durationSec)))
-    return (modeLabel, sampleRate, channels)
+    return (modeLabel, actualSampleRate, channels)
   }
 
   private func cleanup() {
@@ -322,11 +355,13 @@ final class CoreAudioTapRecorder {
 
 // MARK: - CLI Entrypoint
 
-func parseArgs() -> (out: String, duration: Double, processHint: String, globalFallback: Bool) {
+func parseArgs() -> (out: String, meta: String, duration: Double, processHint: String, globalFallback: Bool, globalOnly: Bool) {
   var out = ""
+  var meta = ""
   var duration = 8.0
   var processHint = "Live"
   var globalFallback = true
+  var globalOnly = false
 
   let args = CommandLine.arguments
   var i = 1
@@ -334,25 +369,39 @@ func parseArgs() -> (out: String, duration: Double, processHint: String, globalF
     switch args[i] {
     case "--out":
       if i + 1 < args.count { out = args[i + 1]; i += 1 }
+    case "--meta":
+      if i + 1 < args.count { meta = args[i + 1]; i += 1 }
     case "--duration":
       if i + 1 < args.count { duration = Double(args[i + 1]) ?? 8.0; i += 1 }
     case "--process":
       if i + 1 < args.count { processHint = args[i + 1]; i += 1 }
     case "--no-global":
       globalFallback = false
+    case "--global-only":
+      globalOnly = true
     default:
       break
     }
     i += 1
   }
-  return (out, duration, processHint, globalFallback)
+  return (out, meta, duration, processHint, globalFallback, globalOnly)
+}
+
+func writeMeta(_ path: String, _ json: String) {
+  guard !path.isEmpty else { return }
+  try? json.write(toFile: path, atomically: true, encoding: .utf8)
 }
 
 let opts = parseArgs()
 if opts.out.isEmpty {
-  fputs("Usage: cadence-audio-tap --out <output.wav> [--duration 8] [--process Live] [--no-global]\n", stderr)
+  fputs("Usage: cadence-audio-tap --out <output.wav> [--meta <result.json>] [--duration 8] [--process Live] [--no-global] [--global-only]\n", stderr)
   exit(2)
 }
+
+// Register as an accessory AppKit bundle so macOS LaunchServices attributes
+// System Audio Recording permission directly to CadenceAudioTap.app.
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
 
 do {
   let recorder = CoreAudioTapRecorder()
@@ -360,11 +409,15 @@ do {
     outPath: opts.out,
     durationSec: opts.duration,
     processHint: opts.processHint,
-    globalFallback: opts.globalFallback
+    globalFallback: opts.globalFallback,
+    globalOnly: opts.globalOnly
   )
   let json = "{\"ok\":true,\"mode\":\"\(res.mode)\",\"sampleRate\":\(res.sampleRate),\"channels\":\(res.channels),\"out\":\"\(opts.out.replacingOccurrences(of: "\"", with: "\\\""))\"}"
+  writeMeta(opts.meta, json)
   print(json)
 } catch {
+  let errMsg = "\(error)".replacingOccurrences(of: "\"", with: "\\\"")
+  writeMeta(opts.meta, "{\"ok\":false,\"error\":\"\(errMsg)\"}")
   fputs("cadence-audio-tap error: \(error)\n", stderr)
   exit(1)
 }

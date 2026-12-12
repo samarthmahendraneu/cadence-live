@@ -5,13 +5,21 @@ import * as http from "node:http";
 import type * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import { CadenceSessionAgent } from "../../src/agent/session-agent.js";
 import { executeMcpTool } from "../../src/bridge/mcp-handler.js";
+import { SkillRegistry } from "../../src/core/skills/registry.js";
 import { encodePcm16Wav, prepareAudioForModel } from "../../src/core/audio/audio-encoder.js";
-import { getAudioTapPaths, startAudioTapHttpServer } from "../../src/core/audio/live-capture.js";
+import {
+  captureAbletonAudio,
+  getAudioTapPaths,
+  resolveListenWindow,
+  startAudioTapHttpServer,
+} from "../../src/core/audio/live-capture.js";
+import type { AbletonOscSidecar } from "../../src/sidecar/osc-client.js";
 import { parseWavHeader } from "../../src/core/audio/wav-analyzer.js";
 import { createDefaultConfig } from "../../src/core/config.js";
 import { SnapshotStore } from "../../src/core/snapshots/store.js";
-import { createDemoLiveHost } from "../../src/live/adapter.js";
+import { createDemoLiveHost, InMemoryLiveHost } from "../../src/live/adapter.js";
 import { runAgent } from "../../src/providers/agent.js";
 import { GeminiProvider } from "../../src/providers/gemini.js";
 import { OpenAICompatProvider, supportsNativeAudioModel } from "../../src/providers/openai-compat.js";
@@ -351,6 +359,274 @@ test("startAudioTapHttpServer enforces auth & path containment inside storageDir
     assert.ok(fs.existsSync(okJson.wavPath));
   } finally {
     await srv.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("resolveListenWindow picks Drop cue, densest clips, soloed clips, and converts start_bar + bars", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-listen-win-"));
+  try {
+    const host = createDemoLiveHost(tmp);
+    host.song.tempo = 120; // 2 beats/sec -> 4 bars in 4/4 = 16 beats = 8.0s
+    await host.song.createCuePoint(0);
+    host.song.cuePoints[0]!.name = "Intro";
+    await host.song.createCuePoint(32);
+    host.song.cuePoints[1]!.name = "Drop 1";
+    await host.song.createCuePoint(64);
+    host.song.cuePoints[2]!.name = "Breakdown";
+
+    // Auto-select prefers Drop cue point
+    const autoDrop = resolveListenWindow(host, {});
+    assert.equal(autoDrop.startBeat, 32);
+    assert.equal(autoDrop.startBar, 9);
+    assert.equal(autoDrop.sectionName, "Drop 1");
+    assert.equal(autoDrop.selectionReason, "auto_cue_drop");
+
+    // Explicit start_bar + bars in 4/4 (Bars 5..8 inclusive = 4 bars)
+    const barWin = resolveListenWindow(host, { startBar: 5, bars: 4 });
+    assert.equal(barWin.startBeat, 16);
+    assert.equal(barWin.startBar, 5);
+    assert.equal(barWin.durationSec, 8);
+    assert.equal(barWin.endBar, 8);
+
+    // Explicit section lookup by substring
+    const secWin = resolveListenWindow(host, { section: "drop" });
+    assert.equal(secWin.startBeat, 32);
+    assert.equal(secWin.sectionName, "Drop 1");
+    assert.equal(secWin.selectionReason, "cue_section");
+
+    // Soloed track with clip starting at beat 48 auto-focuses beat 48
+    const bass = host.song.tracks.find((t) => t.name === "Bass")!;
+    await bass.createMidiClip!(48, 16);
+    const soloWin = resolveListenWindow(host, { soloTracks: [bass] });
+    assert.equal(soloWin.startBeat, 48);
+    assert.equal(soloWin.startBar, 13);
+    assert.equal(soloWin.selectionReason, "auto_solo_active_clips");
+
+    // 3/4 time signature converts start_bar=3, bars=2 -> startBeat=6, 6 beats @ 120 BPM = 3s
+    const waltzHost = new InMemoryLiveHost({ timeSignature: { numerator: 3, denominator: 4 } });
+    waltzHost.song.tempo = 120;
+    const waltz = resolveListenWindow(waltzHost, { startBar: 3, bars: 2 });
+    assert.equal(waltz.startBeat, 6);
+    assert.equal(waltz.durationSec, 3);
+    assert.equal(waltz.startBar, 3);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("captureAbletonAudio solos tracks non-destructively, runs OSC autoplay/loop, and restores on success & error", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-solo-osc-"));
+  try {
+    const host = createDemoLiveHost(tmp);
+    host.song.tempo = 128;
+    const drums = host.song.tracks.find((t) => t.name === "Drums")!;
+    const chords = host.song.tracks.find((t) => t.name === "Chords")!;
+    const bass = host.song.tracks.find((t) => t.name === "Bass")!;
+    chords.solo = true; // pre-existing user solo state that MUST be restored
+
+    const oscCalls: string[] = [];
+    const mockOsc = {
+      isEnabled: () => true,
+      ping: async () => {
+        oscCalls.push("ping");
+        return { enabled: true, connected: true, host: "127.0.0.1", sendPort: 11000, receivePort: 11001 };
+      },
+      getTransportState: async () => {
+        oscCalls.push("getTransportState");
+        return { isPlaying: false, tempo: 128, currentBeat: 0, loopEnabled: false };
+      },
+      setLoop: async (enabled: boolean, startBeat?: number, lengthBeats?: number) => {
+        oscCalls.push(`setLoop:${enabled}:${startBeat ?? ""}:${lengthBeats ?? ""}`);
+      },
+      setPlayhead: async (beat: number) => {
+        oscCalls.push(`setPlayhead:${beat}`);
+      },
+      play: async () => {
+        oscCalls.push("play");
+      },
+      stop: async () => {
+        oscCalls.push("stop");
+      },
+    } as unknown as AbletonOscSidecar;
+
+    let soloDuringCapture: Record<string, boolean> = {};
+    const res = await captureAbletonAudio({
+      host,
+      osc: mockOsc,
+      storageDir: tmp,
+      source: "ableton_live",
+      startBar: 9,
+      bars: 2,
+      soloTracks: ["Drums", "Bass"],
+      _captureOverride: async ({ outPath }) => {
+        soloDuringCapture = {
+          Drums: drums.solo,
+          Chords: chords.solo,
+          Bass: bass.solo,
+        };
+        writeToneWav(outPath, 44100, 2, 1.5, 0.35);
+      },
+    });
+
+    // Verified solo state DURING capture
+    assert.deepEqual(soloDuringCapture, { Drums: true, Chords: false, Bass: true });
+    // Verified original solo state RESTORED after capture
+    assert.equal(drums.solo, false);
+    assert.equal(chords.solo, true);
+    assert.equal(bass.solo, false);
+
+    // Verified OSC autoplay sequence
+    assert.equal(oscCalls[0], "ping");
+    assert.equal(oscCalls[1], "getTransportState");
+    assert.ok(oscCalls[2]!.startsWith("setLoop:true:32:"));
+    assert.equal(oscCalls[3], "setPlayhead:32");
+    assert.equal(oscCalls[4], "play");
+    assert.equal(oscCalls[5], "stop");
+    assert.equal(oscCalls[6], "setLoop:false::");
+
+    assert.equal(res.listenedRange?.startBar, 9);
+    assert.equal(res.listenedRange?.autoTransport, "osc_autoplay");
+    assert.equal(res.listenedRange?.oscConnected, true);
+    assert.deepEqual(res.listenedRange?.soloedTracks, ["Drums", "Bass"]);
+
+    // Even when capture throws, solo states MUST still be restored!
+    await assert.rejects(
+      () =>
+        captureAbletonAudio({
+          host,
+          osc: mockOsc,
+          storageDir: tmp,
+          source: "ableton_live",
+          soloTracks: ["Drums"],
+          _captureOverride: async () => {
+            assert.equal(drums.solo, true);
+            assert.equal(chords.solo, false);
+            throw new Error("Simulated tap failure");
+          },
+        }),
+      /Simulated tap failure/,
+    );
+    assert.equal(drums.solo, false);
+    assert.equal(chords.solo, true);
+    assert.equal(bass.solo, false);
+
+    // Read-only MCP scope blocks solo_tracks cleanly
+    const snapshots = new SnapshotStore(tmp);
+    await assert.rejects(
+      () =>
+        executeMcpTool(
+          "listen_to_audio",
+          { source: "ableton_live", solo_tracks: ["Drums"] },
+          { host, snapshots, scope: "readonly", storageDir: tmp },
+        ),
+      /requires execute\/admin scope/,
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("CadenceSessionAgent carries captured audio across turns (bounded to 2 clips) and strips for text-only models", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-cross-turn-audio-"));
+  try {
+    const host = createDemoLiveHost(tmp);
+    const snapshots = new SnapshotStore(tmp);
+    const skills = new SkillRegistry(tmp);
+
+    const wavA = path.join(tmp, "clipA.wav");
+    const wavB = path.join(tmp, "clipB.wav");
+    const wavC = path.join(tmp, "clipC.wav");
+    writeToneWav(wavA, 44100, 1, 1.0, 0.25);
+    writeToneWav(wavB, 44100, 1, 1.0, 0.35);
+    writeToneWav(wavC, 44100, 1, 1.0, 0.45);
+
+    const activeConfig = {
+      ...createDefaultConfig(),
+      provider: "openai" as const,
+      model: "gpt-6.3-astra",
+      apiKey: "test-key",
+    };
+
+    const filesByTurn = [wavA, wavB, wavC];
+    const observedHistoryAudioPerTurn: Array<string[]> = [];
+    let currentTurn = 0;
+
+    const mockProvider: LLMProvider = {
+      id: "openai",
+      model: "gpt-6.3-astra",
+      async complete(req: ChatCompletionRequest) {
+        const hasToolMsg = req.messages.some((m) => m.role === "tool");
+        if (!hasToolMsg) {
+          // Record all carried-over audio attachments visible at the start of this turn
+          const carried = req.messages
+            .filter((m) => m.role === "user" && m.audioAttachments && m.audioAttachments.length > 0)
+            .flatMap((m) => m.audioAttachments!.map((a) => a.dataBase64));
+          observedHistoryAudioPerTurn.push(carried);
+
+          const fileToListen = filesByTurn[currentTurn];
+          if (fileToListen) {
+            return {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: `tc_${currentTurn}`,
+                    type: "function",
+                    function: {
+                      name: "listen_to_audio",
+                      arguments: JSON.stringify({ source: "file", file_path: fileToListen, duration_sec: 1 }),
+                    },
+                  },
+                ],
+              },
+            };
+          }
+        }
+        return { message: { content: `Turn ${currentTurn + 1} critique complete.` } };
+      },
+    };
+
+    const agent = new CadenceSessionAgent({
+      host,
+      snapshots,
+      skills,
+      storageDir: tmp,
+      getConfig: () => activeConfig,
+      providerOverride: mockProvider,
+    });
+
+    // Turn 1: listens to wavA (no prior audio yet)
+    currentTurn = 0;
+    await agent.runTurn({ prompt: "Listen to take 1", mode: "execute" });
+    assert.equal(observedHistoryAudioPerTurn[0]!.length, 0);
+
+    // Turn 2: sees wavA carried over, then listens to wavB
+    currentTurn = 1;
+    await agent.runTurn({ prompt: "Now listen to take 2", mode: "execute" });
+    assert.equal(observedHistoryAudioPerTurn[1]!.length, 1);
+    const b64A = observedHistoryAudioPerTurn[1]![0]!;
+
+    // Turn 3: sees BOTH wavA and wavB (before & after), then listens to wavC
+    currentTurn = 2;
+    await agent.runTurn({ prompt: "Now listen to take 3", mode: "execute" });
+    assert.equal(observedHistoryAudioPerTurn[2]!.length, 2);
+    assert.equal(observedHistoryAudioPerTurn[2]![0], b64A);
+    const b64B = observedHistoryAudioPerTurn[2]![1]!;
+
+    // Turn 4: rolling window capped at 2 clips -> keeps wavB and wavC, pruned wavA!
+    currentTurn = 3;
+    await agent.runTurn({ prompt: "Compare what you heard", mode: "execute" });
+    assert.equal(observedHistoryAudioPerTurn[3]!.length, 2);
+    assert.equal(observedHistoryAudioPerTurn[3]![0], b64B);
+    assert.notEqual(observedHistoryAudioPerTurn[3]![1], b64A);
+
+    // Turn 5: switch to text-only model -> all audioAttachments stripped cleanly!
+    activeConfig.model = "gpt-6.2-sol";
+    currentTurn = 4;
+    await agent.runTurn({ prompt: "Summarize in text only", mode: "plan" });
+    assert.equal(observedHistoryAudioPerTurn[4]!.length, 0);
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

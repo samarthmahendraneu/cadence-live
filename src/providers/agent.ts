@@ -31,6 +31,7 @@ export interface AgentRunResult {
   aborted: boolean;
   hitIterationLimit?: boolean;
   maxIterations?: number;
+  capturedAudio?: AudioAttachment[];
 }
 
 export function safeParseToolArguments(raw: string): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
@@ -66,10 +67,19 @@ export async function runAgent(opts: {
   const defs = opts.tools.map((t) => t.def);
   const maxIterations = opts.maxIterations ?? 10;
   const usage: TokenUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  const capturedAudio: AudioAttachment[] = [];
 
   for (let iter = 0; iter < maxIterations; iter++) {
     if (opts.signal?.aborted) {
-      return { summary: null, steps: iter, usage, aborted: true, hitIterationLimit: false, maxIterations };
+      return {
+        summary: null,
+        steps: iter,
+        usage,
+        aborted: true,
+        hitIterationLimit: false,
+        maxIterations,
+        ...(capturedAudio.length > 0 ? { capturedAudio: capturedAudio.slice(-2) } : {}),
+      };
     }
 
     const stepNum = iter + 1;
@@ -86,7 +96,15 @@ export async function runAgent(opts: {
       });
     } catch (err) {
       if (opts.signal?.aborted || (err instanceof Error && err.message === "Request aborted")) {
-        return { summary: null, steps: iter, usage, aborted: true, hitIterationLimit: false, maxIterations };
+        return {
+          summary: null,
+          steps: iter,
+          usage,
+          aborted: true,
+          hitIterationLimit: false,
+          maxIterations,
+          ...(capturedAudio.length > 0 ? { capturedAudio: capturedAudio.slice(-2) } : {}),
+        };
       }
       throw err;
     }
@@ -108,6 +126,7 @@ export async function runAgent(opts: {
         aborted: false,
         hitIterationLimit: false,
         maxIterations,
+        ...(capturedAudio.length > 0 ? { capturedAudio: capturedAudio.slice(-2) } : {}),
       };
     }
 
@@ -173,6 +192,7 @@ export async function runAgent(opts: {
     }
 
     if (pendingAudio.length > 0) {
+      capturedAudio.push(...pendingAudio);
       messages.push({
         role: "user",
         content:
@@ -190,6 +210,7 @@ export async function runAgent(opts: {
     aborted: false,
     hitIterationLimit: true,
     maxIterations,
+    ...(capturedAudio.length > 0 ? { capturedAudio: capturedAudio.slice(-2) } : {}),
   };
 }
 

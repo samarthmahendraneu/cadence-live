@@ -8,3 +8,5 @@ dist/
 coverage/
 .tmp/
 *.log
+__pycache__/
+*.pyc

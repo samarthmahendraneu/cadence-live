@@ -316,7 +316,7 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
               role: "system",
               content: [
                 "You are a drum programmer & kit builder inside Ableton Live.",
-                "If the track has no DrumRack, load or build a kit first, then call create_drum_clip.",
+                "If the track has no DrumRack, load or build a kit first, then add 1-2 fitting Audio FX (e.g. Drum Buss, Glue Compressor, Saturator, EQ Eight) and dial key parameters before calling create_drum_clip.",
                 DRUM_PITCH_RULE,
                 runtime.skills.select({ role: "drums", prompt }),
                 readDrumPadMap(track),
@@ -396,7 +396,7 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
               role: "system",
               content: [
                 "You are a composer & sound designer agent inside Ableton Live.",
-                "If the track has 0 devices, insert an appropriate Live instrument first (Drift, Wavetable, Electric, or Operator).",
+                "If the track has 0 devices, insert an appropriate Live instrument first (Drift, Wavetable, Electric, or Operator), then add 1-3 genre-fitting Audio FX (e.g. EQ Eight, Auto Filter, Saturator, Chorus-Ensemble, Echo, Hybrid Reverb, Auto Pan, Utility) and dial key parameters so the track sounds mixed and alive rather than raw/dry.",
                 MELODY_RULES,
                 scaleConstraint,
                 runtime.skills.select({ role, prompt }),
@@ -586,14 +586,19 @@ export async function buildSongCommand(runtime: CommandRuntime): Promise<void> {
     type: "function",
     function: {
       name: "build_song_starter",
-      description: "Create new MIDI tracks, set tempo, insert built-in Live instruments, write clips, and add cue markers.",
-      strict: true,
+      description: "Create new MIDI tracks, set tempo, insert built-in Live instruments + per-track Audio FX + Master bus FX, write clips, and add cue markers.",
+      strict: false,
       parameters: {
         type: "object",
         additionalProperties: false,
         required: ["tempo", "tracks", "cue_points", "reasoning"],
         properties: {
           tempo: { type: "number" },
+          master_fx: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional Master bus Audio FX chain (e.g. ['EQ Eight', 'Glue Compressor', 'Limiter']).",
+          },
           tracks: {
             type: "array",
             items: {
@@ -604,6 +609,11 @@ export async function buildSongCommand(runtime: CommandRuntime): Promise<void> {
                 name: { type: "string" },
                 role: { type: "string", enum: ["drums", "bass", "chords", "melody"] },
                 instrument: { type: "string", description: "Built-in Live device: Drift, Wavetable, Electric, Operator, or Drum Rack" },
+                audio_fx: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "1-3 genre-fitting Live Audio FX to insert after the instrument (e.g. Drum Buss, Glue Compressor, Saturator, EQ Eight, Auto Filter, Chorus-Ensemble, Echo, Hybrid Reverb, Auto Pan, Utility).",
+                },
                 clip_name: { type: "string" },
                 duration_beats: { type: "number" },
                 notes: (SET_NOTES_TOOL.function.parameters.properties as Record<string, unknown>).notes,
@@ -664,10 +674,12 @@ export async function buildSongCommand(runtime: CommandRuntime): Promise<void> {
 
       const plan = call.args as {
         tempo: number;
+        master_fx?: string[];
         tracks: Array<{
           name: string;
           role: "drums" | "bass" | "chords" | "melody";
           instrument: string;
+          audio_fx?: string[];
           clip_name: string;
           duration_beats: number;
           notes: MidiNote[];
@@ -675,7 +687,7 @@ export async function buildSongCommand(runtime: CommandRuntime): Promise<void> {
         cue_points: Array<{ name: string; time_beats: number }>;
       };
 
-      await update("Creating tracks, instruments & clips…", 70);
+      await update("Creating tracks, instruments, FX & clips…", 70);
       if (signal.aborted) return;
       if (Number.isFinite(plan.tempo) && plan.tempo >= 40 && plan.tempo <= 240) {
         song.tempo = plan.tempo;
@@ -690,6 +702,15 @@ export async function buildSongCommand(runtime: CommandRuntime): Promise<void> {
             await track.insertDevice(spec.instrument, 0);
           } catch {
             // Skip if instrument name unavailable
+          }
+        }
+        const fxList = Array.isArray(spec.audio_fx) ? spec.audio_fx.slice(0, 4) : [];
+        for (const fxName of fxList) {
+          if (typeof fxName !== "string" || !fxName.trim()) continue;
+          try {
+            await track.insertDevice(fxName.trim(), track.devices.length);
+          } catch {
+            // Skip unavailable edition-specific FX
           }
         }
         const dur = Math.max(beatsPerBar(sig), spec.duration_beats || beatsPerBar(sig) * 4);
@@ -718,6 +739,17 @@ export async function buildSongCommand(runtime: CommandRuntime): Promise<void> {
             role: spec.role,
             maxOnsetsPerBar: spec.role === "chords" ? 16 : spec.role === "bass" ? 16 : 8,
           }).notes;
+        }
+      }
+
+      if (Array.isArray(plan.master_fx) && song.mainTrack.devices.length === 0) {
+        for (const fxName of plan.master_fx.slice(0, 4)) {
+          if (typeof fxName !== "string" || !fxName.trim()) continue;
+          try {
+            await song.mainTrack.insertDevice(fxName.trim(), song.mainTrack.devices.length);
+          } catch {
+            // Skip unavailable edition-specific FX
+          }
         }
       }
 

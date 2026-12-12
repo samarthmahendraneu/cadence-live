@@ -34,3 +34,10 @@ Genre conventions — adapt to the user's prompt; these are starting points, not
 - Long, gliding notes. One root note per chord, held 1–2 beats.
 - The first 808 hit typically aligns with the kick on beat 0.0.
 - Slide/portamento between notes (in MIDI: notes that nearly touch, slight overlap).
+
+## Signature Ableton FX Chains
+- **Drums:** `apply_fx_chain("drum-bus-glue")` (`Drum Buss` punch/crunch + `Glue Compressor` + `EQ Eight`) — for boom-bap/lo-fi add subtle `Vinyl Distortion` or `Redux` bit texture.
+- **808 / Sub:** `apply_fx_chain("trap-808-knock")` (`Saturator` harmonic overdrive so 808s punch on laptop/phone speakers + `EQ Eight` mud carve + `Utility` Bass Mono).
+- **Dark Trap Bells / Plucks:** `apply_fx_chain("dark-trap-bell")` (`EQ Eight` high-pass + `Chorus-Ensemble` detune + `Echo` dotted wash + `Reverb`).
+- **Soul / Boom-Bap Keys & Pads:** `apply_fx_chain("lofi-tape-warmth")` or `apply_fx_chain("rhodes-neo-soul")` (`Auto Filter` warmth + `Chorus-Ensemble` + `Saturator`/`Redux`).
+- **Master (`track_id: "master"`):** `apply_fx_chain("master-bus")` (`EQ Eight` + `Glue Compressor` + subtle `Saturator` + `Limiter`).

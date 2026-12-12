@@ -419,7 +419,7 @@ export const INSERT_DEVICES_TOOL: ToolDef = {
   function: {
     name: "insert_devices",
     description:
-      "Insert built-in Ableton Live devices into the track chain (EQ Eight, Compressor, Glue Compressor, Saturator, Reverb, Delay, Echo, Auto Filter, Limiter, Wavetable, Operator, Drift, Electric, Simpler, Drum Rack). Use index -1 to append.",
+      "Insert built-in Ableton Live instruments or creative/mixing Audio FX into the track chain (Drum Buss, Glue Compressor, Compressor, Multiband Dynamics, Limiter, Saturator, Roar, Pedal, Overdrive, Redux, Erosion, Vinyl Distortion, EQ Eight, Auto Filter, Auto Pan, Chorus-Ensemble, Phaser-Flanger, Shifter, Utility, Hybrid Reverb, Reverb, Echo, Delay, Grain Delay, Beat Repeat, Wavetable, Operator, Drift, Electric, Simpler, Drum Rack). Use index -1 to append.",
     strict: true,
     parameters: {
       type: "object",

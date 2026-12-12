@@ -275,7 +275,7 @@ export class AbletonOscSidecar {
     paramIndex: number,
     points: Array<{ time: number; value: number }>,
     timeoutMs = 1500,
-  ): Promise<{ ok: boolean; writtenPoints: number }> {
+  ): Promise<{ ok: boolean; writtenPoints: number; error?: string }> {
     const flatArgs: OscInputArg[] = [
       Math.max(0, Math.round(trackIndex)),
       Math.max(0, Math.round(clipIndex)),
@@ -292,9 +292,11 @@ export class AbletonOscSidecar {
       "/cadence/clip/set_automation",
       timeoutMs,
     );
+    const error = typeof reply[2] === "string" && reply[2].trim() ? reply[2].trim() : undefined;
     return {
       ok: Boolean(reply[0] ?? true),
       writtenPoints: Number(reply[1] ?? Math.min(64, points.length)),
+      ...(error ? { error } : {}),
     };
   }
 
@@ -305,7 +307,7 @@ export class AbletonOscSidecar {
     paramRef: number | string,
     points: Array<{ time: number; value: number }>,
     timeoutMs = 2000,
-  ): Promise<{ ok: boolean; writtenPoints: number }> {
+  ): Promise<{ ok: boolean; writtenPoints: number; error?: string }> {
     const flatArgs: OscInputArg[] = [
       Math.max(0, Math.round(trackIndex)),
       Math.max(0, Math.round(clipIndex)),
@@ -322,9 +324,11 @@ export class AbletonOscSidecar {
       "/cadence/arrangement/set_automation",
       timeoutMs,
     );
+    const error = typeof reply[2] === "string" && reply[2].trim() ? reply[2].trim() : undefined;
     return {
       ok: Boolean(reply[0] ?? true),
       writtenPoints: Number(reply[1] ?? Math.min(64, points.length)),
+      ...(error ? { error } : {}),
     };
   }
 
@@ -334,9 +338,10 @@ export class AbletonOscSidecar {
     category = "all",
     timeoutMs = 2500,
   ): Promise<{ ok: boolean; loadedName: string }> {
+    const targetIdx = trackIndex === -1 ? -1 : Math.max(0, Math.round(trackIndex));
     const reply = await this.request(
       "/cadence/browser/load",
-      [Math.max(0, Math.round(trackIndex)), query, category],
+      [targetIdx, query, category],
       "/cadence/browser/load",
       timeoutMs,
     );

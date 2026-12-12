@@ -496,9 +496,20 @@ export async function handleRestRequest(opts: {
     const sessionId = decodeURIComponent(chatSessionMatch[1]!);
     const agent = opts.agents?.get(sessionId);
     if (method === "GET") {
+      const safeHistory = (agent ? agent.getHistory() : []).map((m) => {
+        if (!m.audioAttachments) return m;
+        return {
+          ...m,
+          audioAttachments: m.audioAttachments.map(({ format, label, durationSec }) => ({
+            format,
+            label,
+            durationSec,
+          })),
+        };
+      });
       return {
         status: 200,
-        body: { sessionId, history: agent ? agent.getHistory() : [] },
+        body: { sessionId, history: safeHistory },
       };
     }
     if (method === "DELETE") {

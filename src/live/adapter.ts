@@ -547,6 +547,31 @@ function wrapClipSlot(cs: ClipSlot<"1.0.0">): LiveClipSlot {
   };
 }
 
+let flipMutationQueue: Promise<unknown> = Promise.resolve();
+
+function isTransientFlipError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /invalid object reference|transaction|busy|cannot be performed|flip/i.test(msg);
+}
+
+function enqueueFlipMutation<T>(fn: () => Promise<T>): Promise<T> {
+  const run = async (): Promise<T> => {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!isTransientFlipError(err)) throw err;
+      await new Promise((r) => setTimeout(r, 80));
+      return fn();
+    }
+  };
+  const next = flipMutationQueue.then(run, run);
+  flipMutationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
 function wrapTakeLane(tl: TakeLane<"1.0.0">): LiveTakeLane {
   return {
     get handleId() {
@@ -626,36 +651,40 @@ function wrapTrack(t: Track<"1.0.0">): LiveTrack {
         },
       };
     },
-    createTakeLane: async () => wrapTakeLane(await t.createTakeLane()),
-    insertDevice: async (name: string, index: number) => wrapDevice(await t.insertDevice(name, index)),
-    deleteDevice: async (device: LiveDevice) => {
-      const raw = t.devices.find((d) => hid(d) === device.handleId);
-      if (raw) await t.deleteDevice(raw);
-    },
-    duplicateDevice: async (device: LiveDevice) => {
-      const raw = t.devices.find((d) => hid(d) === device.handleId);
-      if (!raw) throw new Error(`Device ${device.name} no longer exists`);
-      return wrapDevice(await t.duplicateDevice(raw));
-    },
-    deleteClip: async (clip: LiveClip) => {
-      const raw = t.arrangementClips.find((c) => hid(c) === clip.handleId);
-      if (raw) await t.deleteClip(raw);
-    },
+    createTakeLane: () => enqueueFlipMutation(async () => wrapTakeLane(await t.createTakeLane())),
+    insertDevice: (name: string, index: number) =>
+      enqueueFlipMutation(async () => wrapDevice(await t.insertDevice(name, index))),
+    deleteDevice: (device: LiveDevice) =>
+      enqueueFlipMutation(async () => {
+        const raw = t.devices.find((d) => hid(d) === device.handleId);
+        if (raw) await t.deleteDevice(raw);
+      }),
+    duplicateDevice: (device: LiveDevice) =>
+      enqueueFlipMutation(async () => {
+        const raw = t.devices.find((d) => hid(d) === device.handleId);
+        if (!raw) throw new Error(`Device ${device.name} no longer exists`);
+        return wrapDevice(await t.duplicateDevice(raw));
+      }),
+    deleteClip: (clip: LiveClip) =>
+      enqueueFlipMutation(async () => {
+        const raw = t.arrangementClips.find((c) => hid(c) === clip.handleId);
+        if (raw) await t.deleteClip(raw);
+      }),
     clearClipsInRange: (startTime: number, endTime: number) => t.clearClipsInRange(startTime, endTime),
     ...(t instanceof MidiTrack
       ? {
-          createMidiClip: async (startTime: number, duration: number) =>
-            wrapClip(await t.createMidiClip(startTime, duration)) as LiveMidiClip,
+          createMidiClip: (startTime: number, duration: number) =>
+            enqueueFlipMutation(async () => wrapClip(await t.createMidiClip(startTime, duration)) as LiveMidiClip),
         }
       : {}),
     ...(t instanceof AudioTrack
       ? {
-          createAudioClip: async (args: {
+          createAudioClip: (args: {
             filePath: string;
             startTime: number;
             duration?: number;
             isWarped?: boolean;
-          }) => wrapClip(await t.createAudioClip(args)) as LiveAudioClip,
+          }) => enqueueFlipMutation(async () => wrapClip(await t.createAudioClip(args)) as LiveAudioClip),
         }
       : {}),
   };
@@ -742,27 +771,31 @@ export class RealLiveHost implements LiveHost {
       get scaleIntervals() {
         return s.scaleIntervals.map(Number);
       },
-      createAudioTrack: async () => wrapTrack(await s.createAudioTrack()),
-      createMidiTrack: async () => wrapTrack(await s.createMidiTrack()),
-      createScene: async (index: number) => wrapScene(await s.createScene(index)),
-      deleteTrack: async (track: LiveTrack) => {
-        const raw = s.tracks.find((t) => hid(t) === track.handleId);
-        if (raw) await s.deleteTrack(raw);
-      },
-      deleteScene: async (scene: LiveScene) => {
-        const raw = s.scenes.find((sc) => hid(sc) === scene.handleId);
-        if (raw) await s.deleteScene(raw);
-      },
-      duplicateTrack: async (track: LiveTrack) => {
-        const raw = s.tracks.find((t) => hid(t) === track.handleId);
-        if (!raw) throw new Error(`Track "${track.name}" not found`);
-        return wrapTrack(await s.duplicateTrack(raw));
-      },
-      createCuePoint: async (time: number) => wrapCuePoint(await s.createCuePoint(time)),
-      deleteCuePoint: async (cuePoint: LiveCuePoint) => {
-        const raw = s.cuePoints.find((cp) => hid(cp) === cuePoint.handleId);
-        if (raw) await s.deleteCuePoint(raw);
-      },
+      createAudioTrack: () => enqueueFlipMutation(async () => wrapTrack(await s.createAudioTrack())),
+      createMidiTrack: () => enqueueFlipMutation(async () => wrapTrack(await s.createMidiTrack())),
+      createScene: (index: number) => enqueueFlipMutation(async () => wrapScene(await s.createScene(index))),
+      deleteTrack: (track: LiveTrack) =>
+        enqueueFlipMutation(async () => {
+          const raw = s.tracks.find((t) => hid(t) === track.handleId);
+          if (raw) await s.deleteTrack(raw);
+        }),
+      deleteScene: (scene: LiveScene) =>
+        enqueueFlipMutation(async () => {
+          const raw = s.scenes.find((sc) => hid(sc) === scene.handleId);
+          if (raw) await s.deleteScene(raw);
+        }),
+      duplicateTrack: (track: LiveTrack) =>
+        enqueueFlipMutation(async () => {
+          const raw = s.tracks.find((t) => hid(t) === track.handleId);
+          if (!raw) throw new Error(`Track "${track.name}" not found`);
+          return wrapTrack(await s.duplicateTrack(raw));
+        }),
+      createCuePoint: (time: number) => enqueueFlipMutation(async () => wrapCuePoint(await s.createCuePoint(time))),
+      deleteCuePoint: (cuePoint: LiveCuePoint) =>
+        enqueueFlipMutation(async () => {
+          const raw = s.cuePoints.find((cp) => hid(cp) === cuePoint.handleId);
+          if (raw) await s.deleteCuePoint(raw);
+        }),
     };
   }
 

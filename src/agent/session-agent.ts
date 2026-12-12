@@ -116,8 +116,20 @@ export function humanizeToolActivity(toolName: string, args: Record<string, unkn
       return str("query") ? `Researching style: ${str("query").slice(0, 42)}` : "Researching musical style";
     case "save_style_skill":
       return "Saving style reference";
-    case "listen_to_audio":
-      return "Listening to Live audio";
+    case "listen_to_audio": {
+      const sec = str("section");
+      const bar = num("start_bar");
+      const bars = num("bars");
+      const solos = Array.isArray(args.solo_tracks)
+        ? args.solo_tracks.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+        : [];
+      const where = sec
+        ? `"${sec}"`
+        : bar !== null
+          ? `Bar ${bar}${bars !== null ? ` (${bars} bars)` : ""}`
+          : "Live audio";
+      return solos.length > 0 ? `Listening to ${where} (solo: ${solos.slice(0, 3).join(", ")})` : `Listening to ${where}`;
+    }
     case "batch_analyze_audio":
       return "Analyzing LUFS, True Peak & masking";
     case "critique_midi_clip":
@@ -152,6 +164,8 @@ function assertLocalCompactSafety(config: CadenceConfig): void {
   }
 }
 
+const MAX_HISTORY_AUDIO_CLIPS = 2;
+
 export class CadenceSessionAgent {
   private readonly history: ChatMessage[] = [];
   private lastKnownState: LightSessionState | null = null;
@@ -179,6 +193,22 @@ export class CadenceSessionAgent {
     this.lastKnownState = null;
   }
 
+  private pruneOldHistoryAudio(maxClips = MAX_HISTORY_AUDIO_CLIPS): void {
+    let remaining = Math.max(0, maxClips);
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const msg = this.history[i]!;
+      if (!msg.audioAttachments || msg.audioAttachments.length === 0) continue;
+      if (remaining <= 0) {
+        delete msg.audioAttachments;
+        continue;
+      }
+      if (msg.audioAttachments.length > remaining) {
+        msg.audioAttachments = msg.audioAttachments.slice(-remaining);
+      }
+      remaining -= msg.audioAttachments.length;
+    }
+  }
+
   compactHistory(keepRecent = 8): number {
     if (this.history.length <= keepRecent) return 0;
     const dropped = this.history.length - keepRecent;
@@ -191,6 +221,7 @@ export class CadenceSessionAgent {
       },
       ...recent,
     );
+    this.pruneOldHistoryAudio(MAX_HISTORY_AUDIO_CLIPS);
     return dropped;
   }
 
@@ -206,9 +237,9 @@ export class CadenceSessionAgent {
       "You are Cadence, an autonomous Claude Code-style music production engineer embedded inside Ableton Live 12.",
       mode === "plan"
         ? "MODE = PLAN ONLY: Only read-only inspection, analysis, online style research (`research_music_style`), audio listening (`listen_to_audio`), library search, diff, and Symbolic Critic tools are available. When the user mentions an artist or specialized subgenre, call `research_music_style` first to ground your plan in real production techniques. Inspect the session carefully and propose a crisp, concrete action plan without modifying Live."
-        : "MODE = EXECUTE: When asked for a specific artist, iconic track, or specialized subgenre, FIRST call `research_music_style` before creating tracks or writing MIDI (and optionally persist distilled breakdowns via `save_style_skill`). Edit existing tracks/clips/devices in-place (`edit_midi_clip`, `delete_device`, `clear_track_clips`) or clean up replaced tracks (`delete_track`, `delete_cue_point`) rather than piling up muted clutter. NEVER build drums with raw Operator oscillators—load real sampled Drum Kits (`list_drum_kits` -> `load_drum_kit`) or real WAV samples. For melodic keys, bass, pads, and leads use native `Electric`, `Drift`, `Wavetable`, `Analog` (or multi-sampled Browser presets / VST3s via `load_plugin_or_preset`), NEVER single-note vocal/flute one-shots stretched across octaves in `Simpler`. Verify `set_tempo` (`verified: true`), optionally add fitting FX audio transitions via `create_audio_clip`, use `osc_write_automation` when `CadenceOSC` is active, critique melodic/bass clips, and summarize concisely." +
+        : "MODE = EXECUTE: When asked for a specific artist, iconic track, or specialized subgenre, FIRST call `research_music_style` before creating tracks or writing MIDI (and optionally persist distilled breakdowns via `save_style_skill`). Edit existing tracks/clips/devices in-place (`edit_midi_clip`, `delete_device`, `clear_track_clips`) or clean up replaced tracks (`delete_track`, `delete_cue_point`) rather than piling up muted clutter. NEVER build drums with raw Operator oscillators—load real sampled Drum Kits (`list_drum_kits` -> `load_drum_kit`) or real WAV samples. For melodic keys, bass, pads, and leads use native `Electric`, `Drift`, `Wavetable`, `Analog` (or multi-sampled Browser presets / VST3s via `load_plugin_or_preset`), NEVER single-note vocal/flute one-shots stretched across octaves in `Simpler`. MANDATORY MIX & CREATIVE FX STAGE: Never leave tracks as bare dry instruments or an empty Master bus! Give EVERY musical track a deliberate, genre-authentic Audio FX chain using `apply_fx_chain` (`drum-bus-glue`, `trap-808-knock`, `sub-bass-carve`, `melodic-space`, `dark-trap-bell`, `lofi-tape-warmth`, `edm-supersaw-pump`, `rhodes-neo-soul`, `cinematic-pad-wash`, `vocal-clarity`), custom `insert_device` + `set_device_params` (use Live 12's creative FX: `Drum Buss`, `Roar`, `Saturator`, `Auto Filter`, `Chorus-Ensemble`, `Echo`, `Hybrid Reverb`, `Auto Pan`, `Redux`, `Erosion`, `Multiband Dynamics`, `EQ Eight`, `Glue Compressor`, `Utility`, `Limiter` — `insert_device` returns exact param ranges so dial them in musically, never leave flat defaults), or installed 3rd-party VST3/AU effects (`list_installed_plugins` -> `load_plugin_or_preset`), AND always put a clean mastering chain on Master (`track_id: \"master\"`, e.g. `apply_fx_chain(track_id=\"master\", slug=\"master-bus\")`). Verify `set_tempo` (`verified: true`), optionally add fitting FX audio transitions via `create_audio_clip`, use `osc_write_automation` (passing `track_id` + exact `device_name`/`param_name`) or native modulation (`Auto Filter`/`Auto Pan`) for sweeps, critique melodic/bass clips, and summarize concisely." +
           (supportsNativeAudioModel(config.provider, config.model)
-            ? "\nMULTIMODAL AUDIO LISTEN->REFINE LOOP: Your model supports native audio listening. After building or modifying a mix, when audio capture is available (`CadenceAudioTap` or Audio tracks / WAV files), call `listen_to_audio` to hear the actual playback + DSP telemetry; if you hear flaws (buried drums, mud, off-key chop, harsh resonance, weak sidechain, dead silence), fix them in-place before finishing."
+            ? "\nMULTIMODAL AUDIO LISTEN->REFINE LOOP: Your model supports native audio listening. After building or modifying a mix, when audio capture is available (`CadenceAudioTap` or Audio tracks / WAV files), autonomously choose the most revealing musical section (`section: \"Drop\"` or `start_bar` + `bars`) and call `listen_to_audio` — when `CadenceOSC` is active it automatically jumps the playhead, loops the region, presses Play, records, and stops. To diagnose low-end mud, midrange clashes, or harsh leads, run surgical solo passes (`solo_tracks: [\"Drums\", \"Bass\"]` for kick/bass pocket, or `solo_tracks: [\"Lead\"]` for harshness — solo states auto-restore right after capture), fix flaws in-place, and run a final full-mix listening pass to verify."
             : ""),
       profile.hasProfile
         ? `PRODUCER STUDIO PROFILE (PRODUCER.md):\n${profile.content}`
@@ -291,12 +322,14 @@ export class CadenceSessionAgent {
       abState: this.opts.abState,
       providerOverride: this.opts.providerOverride,
       inlineAudioForAgent,
+      // Pre-turn snapshot is already captured above; avoid redundant mid-turn Flip snapshot storms
+      skipPerToolSnapshot: true,
     };
 
     const specs = listMcpTools(toolScope, config.localCompact);
     const specByName = new Map(specs.map((s) => [s.name, s]));
     const toolTrace: AgentToolTraceEntry[] = [];
-    const maxIterations = input.maxIterations ?? (requestedMode === "plan" ? 5 : 20);
+    const maxIterations = input.maxIterations ?? (requestedMode === "plan" ? 10 : 50);
     let activeStep = 1;
 
     const emit = (ev: SessionAgentEvent): void => {
@@ -405,9 +438,17 @@ export class CadenceSessionAgent {
       progressPct: 6,
     });
 
+    const historyForModel: ChatMessage[] = inlineAudioForAgent
+      ? this.history
+      : this.history.map((m) => {
+          if (!m.audioAttachments) return m;
+          const { audioAttachments: _stripped, ...rest } = m;
+          return rest;
+        });
+
     const messages: ChatMessage[] = [
       { role: "system", content: this.buildSystemPrompt(trimmedPrompt, requestedMode, config) },
-      ...this.history,
+      ...historyForModel,
       { role: "user", content: userMessageContent },
     ];
 
@@ -470,10 +511,17 @@ export class CadenceSessionAgent {
           ? `Completed ${toolTrace.length} tool step(s).\n\n${diffSummary}`
           : "Done.");
 
-    this.history.push(
-      { role: "user", content: trimmedPrompt },
-      { role: "assistant", content: replyText },
-    );
+    this.history.push({ role: "user", content: trimmedPrompt });
+    if (inlineAudioForAgent && res.capturedAudio && res.capturedAudio.length > 0) {
+      const labels = res.capturedAudio.map((a) => a.label || "Ableton Live audio").join("; ");
+      this.history.push({
+        role: "user",
+        content: `[Carried-over Ableton Live audio from this turn: ${labels}]`,
+        audioAttachments: res.capturedAudio,
+      });
+    }
+    this.history.push({ role: "assistant", content: replyText });
+    this.pruneOldHistoryAudio(MAX_HISTORY_AUDIO_CLIPS);
 
     input.onEvent?.({ type: "done", label: replyText });
 

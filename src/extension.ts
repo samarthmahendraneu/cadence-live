@@ -35,6 +35,20 @@ import { RealLiveHost } from "./live/adapter.js";
 import { showReportDialog } from "./commands/context.js";
 
 export function activate(activation: ActivationContext): void {
+  // Guard against a known Ableton Live 12.4 Beta ExtensionHost Flip race
+  // (`TypeError: Invalid object reference at Object.onFlipDocumentChanged`) so the
+  // loopback bridge stays alive instead of crashing the ExtensionHost process.
+  process.on("uncaughtException", (err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    const stack = err instanceof Error ? String(err.stack ?? "") : "";
+    if (err instanceof TypeError && /Invalid object reference/i.test(msg) && /onFlipDocumentChanged/i.test(stack)) {
+      console.warn("[Cadence] Suppressed transient Ableton Live Flip reference error (onFlipDocumentChanged) to keep bridge alive.");
+      return;
+    }
+    console.error("[Cadence] Uncaught exception:", msg, stack);
+    process.exitCode = 1;
+  });
+
   const sdkCtx = initialize(activation, "1.0.0");
   const host = new RealLiveHost(sdkCtx);
   const configManager = new ConfigManager(host.environment.storageDirectory);

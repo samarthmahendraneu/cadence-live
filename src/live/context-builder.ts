@@ -243,10 +243,12 @@ export function buildSessionContext(song: LiveSong): string {
   if (song.returnTracks.length > 0) {
     lines.push("\nReturn Tracks:");
     for (const rt of song.returnTracks.slice(0, 8)) {
-      lines.push(`  • "${rt.name}" devices=[${rt.devices.map((d) => d.name).join(", ") || "none"}]`);
+      lines.push(`  • "${rt.name}" (id=${rt.handleId}) devices=[${rt.devices.map((d) => d.name).join(", ") || "none"}]`);
     }
   }
-  lines.push(`Main Track devices: [${song.mainTrack.devices.map((d) => d.name).join(", ") || "none"}]`);
+  lines.push(
+    `Main Track (id=${song.mainTrack.handleId}, alias="master") devices: [${song.mainTrack.devices.map((d) => d.name).join(", ") || "none"}]`,
+  );
 
   return lines.join("\n");
 }

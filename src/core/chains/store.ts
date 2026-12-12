@@ -6,9 +6,19 @@ import { assertPathInside, writeFileAtomic } from "../security.js";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
+export interface FxChainParamSpec {
+  name: string;
+  /** Raw parameter value (within [param.min, param.max]) */
+  value?: number;
+  /** Range-safe normalized fraction 0.0..1.0 mapped onto [param.min, param.max] */
+  ratio?: number;
+}
+
 export interface FxChainDeviceSpec {
   name: string;
-  params: Array<{ name: string; value: number }>;
+  /** Fallback Live device if primary device is unavailable on the user's Live edition */
+  fallbackDevice?: string;
+  params: FxChainParamSpec[];
 }
 
 export interface FxChainPreset {
@@ -25,7 +35,7 @@ const BUILTIN_CHAINS: FxChainPreset[] = [
   {
     slug: "vocal-clarity",
     name: "Vocal Clarity Chain",
-    description: "Clean high-pass + gentle presence air EQ Eight followed by controlled vocal Compressor.",
+    description: "Clean high-pass EQ Eight, controlled vocal Compressor, subtle Saturator sheen, and spacious Delay.",
     trackKind: "audio",
     builtIn: true,
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -34,43 +44,99 @@ const BUILTIN_CHAINS: FxChainPreset[] = [
         name: "EQ Eight",
         params: [
           { name: "1 Filter On A", value: 1 },
-          { name: "1 Frequency A", value: 95 },
-          { name: "3 Gain A", value: 2.0 },
+          { name: "1 Frequency A", ratio: 0.27 },
+          { name: "3 Gain A", ratio: 0.56 },
         ],
       },
       {
         name: "Compressor",
         params: [
-          { name: "Threshold", value: -18 },
-          { name: "Ratio", value: 3.2 },
-          { name: "Attack", value: 10 },
-          { name: "Release", value: 80 },
+          { name: "Threshold", ratio: 0.68 },
+          { name: "Ratio", ratio: 0.28 },
+          { name: "Attack", ratio: 0.25 },
+          { name: "Release", ratio: 0.3 },
+        ],
+      },
+      {
+        name: "Saturator",
+        params: [
+          { name: "Drive", ratio: 0.14 },
+          { name: "Dry/Wet", ratio: 0.2 },
+        ],
+      },
+      {
+        name: "Delay",
+        params: [
+          { name: "Feedback", ratio: 0.28 },
+          { name: "Dry/Wet", ratio: 0.16 },
         ],
       },
     ],
   },
   {
     slug: "drum-bus-glue",
-    name: "Drum Bus Glue",
-    description: "Glue Compressor punch + subtle Saturator harmonic warmth for drums.",
+    name: "Drum Bus Punch & Glue",
+    description: "Drum Buss transient punch & crunch, Glue Compressor cohesion, and sub-30 Hz EQ Eight cleanup.",
     trackKind: "any",
     builtIn: true,
     createdAt: "2026-01-01T00:00:00.000Z",
     devices: [
       {
-        name: "Glue Compressor",
+        name: "Drum Buss",
+        fallbackDevice: "Saturator",
         params: [
-          { name: "Threshold", value: -12 },
-          { name: "Ratio", value: 4 },
-          { name: "Attack", value: 10 },
-          { name: "Dry/Wet", value: 0.7 },
+          { name: "Drive", ratio: 0.22 },
+          { name: "Crunch", ratio: 0.18 },
+          { name: "Transients", ratio: 0.62 },
+          { name: "Dry/Wet", ratio: 0.45 },
         ],
       },
       {
+        name: "Glue Compressor",
+        params: [
+          { name: "Threshold", ratio: 0.7 },
+          { name: "Ratio", ratio: 0.5 },
+          { name: "Attack", ratio: 0.65 },
+          { name: "Dry/Wet", ratio: 0.65 },
+        ],
+      },
+      {
+        name: "EQ Eight",
+        params: [
+          { name: "1 Filter On A", value: 1 },
+          { name: "1 Frequency A", ratio: 0.14 },
+        ],
+      },
+    ],
+  },
+  {
+    slug: "trap-808-knock",
+    name: "Trap / Drill 808 Knock",
+    description: "Harmonic Saturator overdrive so 808s cut through small speakers, EQ Eight mud carve, and Utility Bass Mono.",
+    trackKind: "any",
+    builtIn: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    devices: [
+      {
         name: "Saturator",
         params: [
-          { name: "Drive", value: 3.5 },
-          { name: "Dry/Wet", value: 0.35 },
+          { name: "Drive", ratio: 0.28 },
+          { name: "Dry/Wet", ratio: 0.48 },
+        ],
+      },
+      {
+        name: "EQ Eight",
+        params: [
+          { name: "2 Gain A", ratio: 0.42 },
+          { name: "4 Filter On A", value: 1 },
+          { name: "4 Frequency A", ratio: 0.72 },
+        ],
+      },
+      {
+        name: "Utility",
+        params: [
+          { name: "Bass Mono", value: 1 },
+          { name: "Bass Mono Frequency", ratio: 0.35 },
         ],
       },
     ],
@@ -78,7 +144,7 @@ const BUILTIN_CHAINS: FxChainPreset[] = [
   {
     slug: "sub-bass-carve",
     name: "Sub Bass Carve",
-    description: "EQ Eight low-mid cleanup + Utility mono bass focus for 808/Sub tracks.",
+    description: "EQ Eight low-mid cleanup, Utility mono bass focus, and gentle Saturator body for clean sub/bass.",
     trackKind: "any",
     builtIn: true,
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -86,7 +152,7 @@ const BUILTIN_CHAINS: FxChainPreset[] = [
       {
         name: "EQ Eight",
         params: [
-          { name: "2 Gain A", value: -2.5 },
+          { name: "2 Gain A", ratio: 0.43 },
           { name: "4 Filter On A", value: 1 },
         ],
       },
@@ -94,15 +160,22 @@ const BUILTIN_CHAINS: FxChainPreset[] = [
         name: "Utility",
         params: [
           { name: "Bass Mono", value: 1 },
-          { name: "Bass Mono Frequency", value: 120 },
+          { name: "Bass Mono Frequency", ratio: 0.35 },
+        ],
+      },
+      {
+        name: "Saturator",
+        params: [
+          { name: "Drive", ratio: 0.16 },
+          { name: "Dry/Wet", ratio: 0.3 },
         ],
       },
     ],
   },
   {
     slug: "melodic-space",
-    name: "Melodic Space",
-    description: "EQ Eight low-cut + stereo Delay + clean Reverb tail for synths and plucks.",
+    name: "Melodic Space & Width",
+    description: "EQ Eight high-pass, lush Chorus-Ensemble width, analog Echo/Delay, and Hybrid Reverb tail for synths & plucks.",
     trackKind: "any",
     builtIn: true,
     createdAt: "2026-01-01T00:00:00.000Z",
@@ -111,18 +184,248 @@ const BUILTIN_CHAINS: FxChainPreset[] = [
         name: "EQ Eight",
         params: [
           { name: "1 Filter On A", value: 1 },
-          { name: "1 Frequency A", value: 160 },
+          { name: "1 Frequency A", ratio: 0.34 },
         ],
       },
       {
-        name: "Delay",
-        params: [{ name: "Dry/Wet", value: 0.22 }],
+        name: "Chorus-Ensemble",
+        params: [
+          { name: "Amount", ratio: 0.32 },
+          { name: "Dry/Wet", ratio: 0.26 },
+        ],
+      },
+      {
+        name: "Echo",
+        fallbackDevice: "Delay",
+        params: [
+          { name: "Feedback", ratio: 0.32 },
+          { name: "Dry/Wet", ratio: 0.22 },
+        ],
+      },
+      {
+        name: "Hybrid Reverb",
+        fallbackDevice: "Reverb",
+        params: [
+          { name: "Decay", ratio: 0.38 },
+          { name: "Dry/Wet", ratio: 0.24 },
+        ],
+      },
+    ],
+  },
+  {
+    slug: "dark-trap-bell",
+    name: "Dark Trap Bell / Pluck",
+    description: "Moody EQ Eight carve, haunted Chorus-Ensemble detune, filtered Echo wash, and cavernous Reverb.",
+    trackKind: "any",
+    builtIn: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    devices: [
+      {
+        name: "EQ Eight",
+        params: [
+          { name: "1 Filter On A", value: 1 },
+          { name: "1 Frequency A", ratio: 0.38 },
+        ],
+      },
+      {
+        name: "Chorus-Ensemble",
+        params: [
+          { name: "Amount", ratio: 0.42 },
+          { name: "Dry/Wet", ratio: 0.35 },
+        ],
+      },
+      {
+        name: "Echo",
+        fallbackDevice: "Delay",
+        params: [
+          { name: "Feedback", ratio: 0.44 },
+          { name: "Dry/Wet", ratio: 0.28 },
+        ],
       },
       {
         name: "Reverb",
         params: [
-          { name: "Decay Time", value: 1800 },
-          { name: "Dry/Wet", value: 0.2 },
+          { name: "Decay Time", ratio: 0.45 },
+          { name: "Dry/Wet", ratio: 0.32 },
+        ],
+      },
+    ],
+  },
+  {
+    slug: "lofi-tape-warmth",
+    name: "Lo-Fi Tape Warmth",
+    description: "Warm Auto Filter roll-off, subtle Redux grit, Vinyl Distortion/Saturator color, and Chorus-Ensemble tape wobble.",
+    trackKind: "any",
+    builtIn: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    devices: [
+      {
+        name: "Auto Filter",
+        params: [
+          { name: "Frequency", ratio: 0.62 },
+          { name: "Resonance", ratio: 0.18 },
+        ],
+      },
+      {
+        name: "Redux",
+        params: [{ name: "Dry/Wet", ratio: 0.22 }],
+      },
+      {
+        name: "Vinyl Distortion",
+        fallbackDevice: "Saturator",
+        params: [{ name: "Dry/Wet", ratio: 0.28 }],
+      },
+      {
+        name: "Chorus-Ensemble",
+        params: [
+          { name: "Amount", ratio: 0.35 },
+          { name: "Dry/Wet", ratio: 0.28 },
+        ],
+      },
+    ],
+  },
+  {
+    slug: "edm-supersaw-pump",
+    name: "EDM Supersaw Pump & Shine",
+    description: "Clean EQ Eight low-cut, Multiband Dynamics presence lift, quarter-note Auto Pan pumping, and wide Reverb.",
+    trackKind: "any",
+    builtIn: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    devices: [
+      {
+        name: "EQ Eight",
+        params: [
+          { name: "1 Filter On A", value: 1 },
+          { name: "1 Frequency A", ratio: 0.35 },
+        ],
+      },
+      {
+        name: "Multiband Dynamics",
+        params: [{ name: "Amount", ratio: 0.32 }],
+      },
+      {
+        name: "Auto Pan",
+        params: [
+          { name: "Amount", ratio: 0.55 },
+          { name: "Phase", ratio: 0.0 },
+        ],
+      },
+      {
+        name: "Reverb",
+        params: [
+          { name: "Decay Time", ratio: 0.42 },
+          { name: "Dry/Wet", ratio: 0.26 },
+        ],
+      },
+    ],
+  },
+  {
+    slug: "rhodes-neo-soul",
+    name: "Neo-Soul Rhodes & Keys",
+    description: "Warm EQ Eight clean-up, lush Chorus-Ensemble spread, gentle Saturator drive, and subtle Auto Pan stereo shimmer.",
+    trackKind: "any",
+    builtIn: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    devices: [
+      {
+        name: "EQ Eight",
+        params: [
+          { name: "1 Filter On A", value: 1 },
+          { name: "1 Frequency A", ratio: 0.3 },
+        ],
+      },
+      {
+        name: "Chorus-Ensemble",
+        params: [
+          { name: "Amount", ratio: 0.36 },
+          { name: "Dry/Wet", ratio: 0.32 },
+        ],
+      },
+      {
+        name: "Saturator",
+        params: [
+          { name: "Drive", ratio: 0.16 },
+          { name: "Dry/Wet", ratio: 0.3 },
+        ],
+      },
+      {
+        name: "Auto Pan",
+        params: [{ name: "Amount", ratio: 0.28 }],
+      },
+    ],
+  },
+  {
+    slug: "cinematic-pad-wash",
+    name: "Cinematic Pad Wash",
+    description: "Warm Auto Filter, wide Chorus-Ensemble, deep Hybrid Reverb/Reverb wash, and Utility stereo width.",
+    trackKind: "any",
+    builtIn: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    devices: [
+      {
+        name: "Auto Filter",
+        params: [
+          { name: "Frequency", ratio: 0.56 },
+          { name: "Resonance", ratio: 0.15 },
+        ],
+      },
+      {
+        name: "Chorus-Ensemble",
+        params: [
+          { name: "Amount", ratio: 0.45 },
+          { name: "Dry/Wet", ratio: 0.4 },
+        ],
+      },
+      {
+        name: "Hybrid Reverb",
+        fallbackDevice: "Reverb",
+        params: [
+          { name: "Decay", ratio: 0.55 },
+          { name: "Dry/Wet", ratio: 0.38 },
+        ],
+      },
+      {
+        name: "Utility",
+        params: [{ name: "Stereo Width", ratio: 0.62 }],
+      },
+    ],
+  },
+  {
+    slug: "master-bus",
+    name: "Master Bus Polish",
+    description: "Sub-30 Hz high-pass EQ Eight, subtle Glue Compressor bus cohesion, gentle Saturator sheen, and protective Limiter ceiling.",
+    trackKind: "any",
+    builtIn: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    devices: [
+      {
+        name: "EQ Eight",
+        params: [
+          { name: "1 Filter On A", value: 1 },
+          { name: "1 Frequency A", ratio: 0.14 },
+        ],
+      },
+      {
+        name: "Glue Compressor",
+        params: [
+          { name: "Threshold", ratio: 0.78 },
+          { name: "Ratio", ratio: 0.25 },
+          { name: "Attack", ratio: 0.65 },
+          { name: "Dry/Wet", ratio: 0.55 },
+        ],
+      },
+      {
+        name: "Saturator",
+        params: [
+          { name: "Drive", ratio: 0.1 },
+          { name: "Dry/Wet", ratio: 0.18 },
+        ],
+      },
+      {
+        name: "Limiter",
+        params: [
+          { name: "Ceiling", ratio: 0.9 },
+          { name: "Gain", ratio: 0.15 },
         ],
       },
     ],
@@ -196,8 +499,12 @@ export class FxChainStore {
       builtIn: false,
       devices: input.devices.map((d) => ({
         name: d.name.trim(),
+        ...(d.fallbackDevice ? { fallbackDevice: d.fallbackDevice.trim() } : {}),
         params: (d.params ?? []).filter(
-          (p) => typeof p.name === "string" && typeof p.value === "number" && Number.isFinite(p.value),
+          (p) =>
+            typeof p.name === "string" &&
+            ((typeof p.value === "number" && Number.isFinite(p.value)) ||
+              (typeof p.ratio === "number" && Number.isFinite(p.ratio))),
         ),
       })),
       createdAt: new Date().toISOString(),
@@ -263,25 +570,61 @@ export class FxChainStore {
     let appliedParams = 0;
     for (const spec of preset.devices) {
       let dev = track.devices.find((d) => d.name.toLowerCase() === spec.name.toLowerCase());
+      let newlyInserted = false;
       if (!dev) {
         try {
           dev = await track.insertDevice(spec.name, track.devices.length);
           insertedDevices.push(dev.name);
+          newlyInserted = true;
         } catch (err) {
-          warnings.push(`Failed inserting "${spec.name}": ${(err as Error).message}`);
-          continue;
+          if (spec.fallbackDevice) {
+            try {
+              dev = await track.insertDevice(spec.fallbackDevice, track.devices.length);
+              insertedDevices.push(dev.name);
+              newlyInserted = true;
+              warnings.push(`"${spec.name}" unavailable; used fallback "${dev.name}".`);
+            } catch (fbErr) {
+              warnings.push(
+                `Failed inserting "${spec.name}" and fallback "${spec.fallbackDevice}": ${(fbErr as Error).message}`,
+              );
+              continue;
+            }
+          } else {
+            warnings.push(`Failed inserting "${spec.name}": ${(err as Error).message}`);
+            continue;
+          }
         }
       }
 
+      if (newlyInserted) {
+        await new Promise((r) => setTimeout(r, 35));
+      }
+
       if (spec.params.length > 0) {
-        const changes: ParamChange[] = spec.params.map((p) => ({
-          device_name: dev.name,
-          param_name: p.name,
-          value: p.value,
-        }));
-        const res = await applyDeviceParamChanges(changes, [dev]);
-        appliedParams += res.applied;
-        warnings.push(...res.warnings);
+        const snapshot = await readDeviceParamsSnapshot(dev);
+        const changes: ParamChange[] = [];
+        for (const p of spec.params) {
+          const liveParam = snapshot.find((lp) => lp.name.toLowerCase() === p.name.toLowerCase());
+          let targetVal: number | undefined;
+          if (typeof p.ratio === "number" && Number.isFinite(p.ratio) && liveParam) {
+            const clampedRatio = Math.max(0, Math.min(1, p.ratio));
+            targetVal = liveParam.min + clampedRatio * (liveParam.max - liveParam.min);
+          } else if (typeof p.value === "number" && Number.isFinite(p.value)) {
+            targetVal = p.value;
+          }
+          if (targetVal !== undefined) {
+            changes.push({
+              device_name: dev.name,
+              param_name: p.name,
+              value: targetVal,
+            });
+          }
+        }
+        if (changes.length > 0) {
+          const res = await applyDeviceParamChanges(changes, [dev]);
+          appliedParams += res.applied;
+          warnings.push(...res.warnings);
+        }
       }
     }
 

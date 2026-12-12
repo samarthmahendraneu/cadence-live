@@ -33,3 +33,10 @@ Genre conventions — adapt to the user's prompt; these are starting points, not
 ## Velocity
 - More consistent than hip hop — machine music aesthetic — but still not completely flat.
 - Kick: rock solid 110–120. Hats: alternate for the shuffle feel. Stabs: punchy 90–110.
+
+## Signature Ableton FX Chains
+- **Drums:** `apply_fx_chain("drum-bus-glue")` (`Drum Buss` transient punch + `Glue Compressor` + `EQ Eight`).
+- **Bass:** `apply_fx_chain("sub-bass-carve")` (`EQ Eight` + `Utility` Bass Mono + `Saturator`), plus `Auto Pan` (0° phase, quarter-note saw) for tight pumping around the kick.
+- **Supersaws / Chords / Stabs:** `apply_fx_chain("edm-supersaw-pump")` (`EQ Eight` 150 Hz high-pass + `Multiband Dynamics` OTT lift + `Auto Pan` quarter-note pump + wide `Reverb`).
+- **Leads / Plucks / Pads:** `apply_fx_chain("melodic-space")` or `apply_fx_chain("cinematic-pad-wash")` (`Auto Filter` sweeps + `Chorus-Ensemble` + `Echo` + `Hybrid Reverb`).
+- **Master (`track_id: "master"`):** `apply_fx_chain("master-bus")` (`EQ Eight` + `Glue Compressor` + subtle `Saturator` + `Limiter`).

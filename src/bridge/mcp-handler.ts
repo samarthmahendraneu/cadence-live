@@ -96,6 +96,8 @@ export interface McpContext {
   abState?: MixABController;
   providerOverride?: LLMProvider;
   inlineAudioForAgent?: boolean;
+  /** Skip redundant per-tool full-session snapshots when caller already captured a pre-turn snapshot */
+  skipPerToolSnapshot?: boolean;
 }
 
 const MIDI_NOTE_ITEM_SCHEMA = {
@@ -130,6 +132,21 @@ function getAbController(ctx: McpContext): MixABController {
     ctx.abState = { current: "A", stateA: null, stateB: null };
   }
   return ctx.abState;
+}
+
+function resolveAnyTrack(host: LiveHost, trackRef: unknown) {
+  const ref = String(trackRef ?? "").trim();
+  if (!ref) return undefined;
+  const lower = ref.toLowerCase();
+  if (lower === "master" || lower === "main" || lower === "main track" || lower === "master track") {
+    return host.song.mainTrack;
+  }
+  const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
+  return (
+    all.find((t) => t.handleId === ref) ??
+    all.find((t) => t.name.toLowerCase() === lower) ??
+    all.find((t) => t.name.toLowerCase().includes(lower))
+  );
 }
 
 const TOOLS: McpToolSpec[] = [
@@ -250,8 +267,7 @@ const TOOLS: McpToolSpec[] = [
       properties: { track_id: { type: "string" } },
     },
     execute: async (args, { host }) => {
-      const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
-      const track = all.find((t) => t.handleId === String(args.track_id));
+      const track = resolveAnyTrack(host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       const devices = await Promise.all(
         track.devices.map(async (d) => ({
@@ -358,7 +374,7 @@ const TOOLS: McpToolSpec[] = [
   {
     name: "listen_to_audio",
     description:
-      "Capture audio from Ableton Live (Master via macOS CoreAudio Tap, an Audio track via renderPreFxAudio, or a WAV/MP3 file), analyze broadcast LUFS/spectrum/key, and send real audio to a multimodal audio model (e.g. gpt-6.3-astra or gemini-2.5) to hear mix/groove flaws directly.",
+      "Capture audio from Ableton Live (Master via macOS CoreAudio Tap, an Audio track via renderPreFxAudio, or a WAV/MP3 file), analyze broadcast LUFS/spectrum/key, and send real audio to a multimodal audio model. Automatically selects the Drop/densest section if start_bar/section is omitted, automatically jumps the playhead, loops, and presses Play/Stop when CadenceOSC is connected, and supports non-destructive temporary soloing (`solo_tracks`) to isolate drums/bass/melody stems and restore solo states right after.",
     readOnly: true,
     compactInclude: true,
     inputSchema: {
@@ -367,13 +383,34 @@ const TOOLS: McpToolSpec[] = [
         source: { type: "string", enum: ["auto", "ableton_live", "audio_track", "file"] },
         track_id: { type: "string" },
         file_path: { type: "string" },
-        start_beat: { type: "number" },
+        start_beat: { type: "number", description: "0-indexed beat position to start listening from." },
+        start_bar: { type: "number", description: "1-indexed bar number to start listening from (e.g. 9 for Bar 9 / Drop 1). Auto-selected if omitted." },
+        bars: { type: "number", description: "Number of bars to audition (e.g. 4 or 8). Converted to seconds using session tempo and time signature." },
+        section: { type: "string", description: "Cue Point section name to audition (e.g. 'Drop', 'Build', 'Intro', 'Chorus')." },
+        solo_tracks: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional track IDs or names to temporarily solo during capture (e.g. ['Drums', 'Bass'] to audit kick/bass separation). Automatically restored after capture; requires execute/admin scope.",
+        },
+        loop_region: {
+          type: "boolean",
+          description: "When CadenceOSC is connected, loop the target bar window during capture so playback never runs into silence (default: true).",
+        },
         duration_sec: { type: "number" },
         question: { type: "string" },
         mono: { type: "boolean" },
       },
     },
     execute: async (args, ctx) => {
+      const soloTracks = Array.isArray(args.solo_tracks)
+        ? args.solo_tracks.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+        : undefined;
+      if (soloTracks && soloTracks.length > 0 && ctx.scope === "readonly") {
+        throw new Error(
+          "Temporary track soloing (`solo_tracks`) requires execute/admin scope (read-only/plan mode cannot toggle Live track solo states). Omit `solo_tracks` to listen to the current mix.",
+        );
+      }
+
       const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
       const res = await captureAbletonAudio({
         host: ctx.host,
@@ -385,7 +422,12 @@ const TOOLS: McpToolSpec[] = [
         trackId: typeof args.track_id === "string" ? args.track_id : undefined,
         filePath: typeof args.file_path === "string" ? args.file_path : undefined,
         startBeat: args.start_beat !== undefined ? Number(args.start_beat) : undefined,
-        durationSec: args.duration_sec !== undefined ? Number(args.duration_sec) : 8,
+        startBar: args.start_bar !== undefined ? Number(args.start_bar) : undefined,
+        bars: args.bars !== undefined ? Number(args.bars) : undefined,
+        section: typeof args.section === "string" ? args.section : undefined,
+        soloTracks,
+        loopRegion: args.loop_region !== undefined ? Boolean(args.loop_region) : undefined,
+        durationSec: args.duration_sec !== undefined ? Number(args.duration_sec) : undefined,
         mono: args.mono !== undefined ? Boolean(args.mono) : true,
         bridgeAdminToken: ctx.config?.bridgeAdminToken,
       });
@@ -438,6 +480,7 @@ const TOOLS: McpToolSpec[] = [
         captureSource: res.captureSource,
         wavPath: res.wavPath,
         audioTapInstalled: isAudioTapInstalled(storageDir),
+        ...(res.listenedRange ? { listenedRange: res.listenedRange } : {}),
         dsp: res.dsp
           ? {
               lufsIntegrated: res.dsp.lufsIntegrated,
@@ -757,8 +800,10 @@ const TOOLS: McpToolSpec[] = [
       type: "object",
       properties: { name: { type: "string" }, instrument: { type: "string" } },
     },
-    execute: async (args, { host, snapshots }) => {
-      await captureSessionSnapshot(host, snapshots, "mcp:create_midi_track", "Before creating MIDI track");
+    execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
+      if (!skipPerToolSnapshot) {
+        await captureSessionSnapshot(host, snapshots, "mcp:create_midi_track", "Before creating MIDI track");
+      }
       const track = await host.song.createMidiTrack();
       if (typeof args.name === "string" && args.name.trim()) track.name = args.name.trim();
       if (typeof args.instrument === "string" && args.instrument.trim()) {
@@ -818,12 +863,14 @@ const TOOLS: McpToolSpec[] = [
       required: ["track_id"],
       properties: { track_id: { type: "string" } },
     },
-    execute: async (args, { host, snapshots }) => {
+    execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
       const targetId = String(args.track_id);
       const track = [...host.song.tracks, ...host.song.returnTracks].find((t) => t.handleId === targetId);
       if (!track) throw new Error(`Deletable track "${targetId}" not found`);
       const deletedName = track.name;
-      await captureSessionSnapshot(host, snapshots, "mcp:delete_track", `Before deleting track "${deletedName}"`);
+      if (!skipPerToolSnapshot) {
+        await captureSessionSnapshot(host, snapshots, "mcp:delete_track", `Before deleting track "${deletedName}"`);
+      }
       await host.song.deleteTrack(track);
       return { deleted: true, trackId: targetId, name: deletedName };
     },
@@ -847,7 +894,7 @@ const TOOLS: McpToolSpec[] = [
         allow_borrowed_chords: { type: "boolean" },
       },
     },
-    execute: async (args, { host, snapshots }) => {
+    execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
       const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
       if (!track || !track.createMidiClip) throw new Error(`MIDI track "${args.track_id}" not found`);
       const rawStart = Number(args.start_beat);
@@ -856,7 +903,9 @@ const TOOLS: McpToolSpec[] = [
         throw new Error("start_beat and duration_beats must be finite numbers");
       }
       if (!Array.isArray(args.notes)) throw new Error("notes must be an array");
-      await captureSessionSnapshot(host, snapshots, "mcp:create_midi_clip", `Before clip on "${track.name}"`);
+      if (!skipPerToolSnapshot) {
+        await captureSessionSnapshot(host, snapshots, "mcp:create_midi_clip", `Before clip on "${track.name}"`);
+      }
 
       const start = Math.max(0, rawStart);
       const dur = Math.max(0.25, rawDur);
@@ -905,13 +954,15 @@ const TOOLS: McpToolSpec[] = [
         allow_borrowed_chords: { type: "boolean" },
       },
     },
-    execute: async (args, { host, snapshots }) => {
+    execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
       const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
       if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
       const clip = track.arrangementClips.find((c) => c.handleId === String(args.clip_id));
       if (!clip || clip.kind !== "midi") throw new Error(`Arrangement MIDI clip "${args.clip_id}" not found`);
       const midiClip = clip as LiveMidiClip;
-      await captureSessionSnapshot(host, snapshots, "mcp:edit_midi_clip", `Before editing "${midiClip.name}" on "${track.name}"`);
+      if (!skipPerToolSnapshot) {
+        await captureSessionSnapshot(host, snapshots, "mcp:edit_midi_clip", `Before editing "${midiClip.name}" on "${track.name}"`);
+      }
 
       if (typeof args.name === "string" && args.name.trim()) midiClip.name = args.name.trim();
       if (typeof args.muted === "boolean") midiClip.muted = args.muted;
@@ -952,13 +1003,15 @@ const TOOLS: McpToolSpec[] = [
       required: ["track_id", "clip_id"],
       properties: { track_id: { type: "string" }, clip_id: { type: "string" } },
     },
-    execute: async (args, { host, snapshots }) => {
+    execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
       const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       const clip = track.arrangementClips.find((c) => c.handleId === String(args.clip_id));
       if (!clip) throw new Error(`Clip "${args.clip_id}" not found`);
       const name = clip.name;
-      await captureSessionSnapshot(host, snapshots, "mcp:delete_clip", `Before deleting clip "${name}"`);
+      if (!skipPerToolSnapshot) {
+        await captureSessionSnapshot(host, snapshots, "mcp:delete_clip", `Before deleting clip "${name}"`);
+      }
       await track.deleteClip(clip);
       return { deleted: true, clipId: String(args.clip_id), name };
     },
@@ -976,10 +1029,12 @@ const TOOLS: McpToolSpec[] = [
         end_beat: { type: "number" },
       },
     },
-    execute: async (args, { host, snapshots }) => {
+    execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
       const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
-      await captureSessionSnapshot(host, snapshots, "mcp:clear_track_clips", `Before clearing clips on "${track.name}"`);
+      if (!skipPerToolSnapshot) {
+        await captureSessionSnapshot(host, snapshots, "mcp:clear_track_clips", `Before clearing clips on "${track.name}"`);
+      }
       if (args.start_beat !== undefined && args.end_beat !== undefined) {
         const s = Math.max(0, Number(args.start_beat));
         const e = Math.max(s, Number(args.end_beat));
@@ -1011,7 +1066,7 @@ const TOOLS: McpToolSpec[] = [
         allow_borrowed_chords: { type: "boolean" },
       },
     },
-    execute: async (args, { host, snapshots }) => {
+    execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
       const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
       if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
       const slotIdx = Math.round(Number(args.slot_index));
@@ -1022,7 +1077,9 @@ const TOOLS: McpToolSpec[] = [
       if (!slot) throw new Error(`Clip slot index ${slotIdx} out of range`);
       if (!Array.isArray(args.notes)) throw new Error("notes must be an array");
 
-      await captureSessionSnapshot(host, snapshots, "mcp:create_session_midi_clip", `Before Session clip on "${track.name}" slot ${slotIdx + 1}`);
+      if (!skipPerToolSnapshot) {
+        await captureSessionSnapshot(host, snapshots, "mcp:create_session_midi_clip", `Before Session clip on "${track.name}" slot ${slotIdx + 1}`);
+      }
       if (slot.clip) await slot.deleteClip();
       const dur = Math.max(0.25, Number(args.duration_beats));
       const clip = await slot.createMidiClip(dur);
@@ -1302,7 +1359,8 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "insert_device",
-    description: "Insert a built-in Ableton Live device onto a track.",
+    description:
+      "Insert a built-in Ableton Live instrument or Audio FX device onto any track (regular, return, or Master via track_id='master' or handleId) and return its key parameter ranges so you can dial it in immediately. Native FX include: Drum Buss, Glue Compressor, Compressor, Multiband Dynamics, Limiter, Saturator, Roar, Pedal, Overdrive, Redux, Erosion, Vinyl Distortion, EQ Eight, Auto Filter, Auto Pan, Chorus-Ensemble, Phaser-Flanger, Shifter, Utility, Hybrid Reverb, Reverb, Echo, Delay, Grain Delay, Beat Repeat.",
     readOnly: false,
     compactInclude: true,
     inputSchema: {
@@ -1315,20 +1373,27 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, { host }) => {
-      const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
-      const track = all.find((t) => t.handleId === String(args.track_id));
+      const track = resolveAnyTrack(host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       const idx =
         args.index === undefined || !Number.isFinite(Number(args.index)) || Number(args.index) < 0
           ? track.devices.length
           : Math.round(Number(args.index));
       const dev = await track.insertDevice(String(args.device_name), idx);
-      return { handleId: dev.handleId, name: dev.name };
+      const snap = await readDeviceParamsSnapshot(dev);
+      const params = snap.slice(0, 24).map((p) => ({
+        name: p.name,
+        min: p.min,
+        max: p.max,
+        currentValue: p.currentValue,
+        ...(p.valueItems.length > 0 ? { valueItems: p.valueItems.slice(0, 10) } : {}),
+      }));
+      return { handleId: dev.handleId, name: dev.name, trackName: track.name, params };
     },
   },
   {
     name: "delete_device",
-    description: "Delete a device from a track by device_id or device_name.",
+    description: "Delete a device from a track by device_id or device_name (exact or substring match).",
     readOnly: false,
     inputSchema: {
       type: "object",
@@ -1336,15 +1401,19 @@ const TOOLS: McpToolSpec[] = [
       properties: { track_id: { type: "string" }, device_id: { type: "string" }, device_name: { type: "string" } },
     },
     execute: async (args, { host }) => {
-      const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
-      const track = all.find((t) => t.handleId === String(args.track_id));
+      const track = resolveAnyTrack(host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      const nameNeedle = String(args.device_name ?? "").trim().toLowerCase();
       const dev = args.device_id
         ? track.devices.find((d) => d.handleId === String(args.device_id))
-        : track.devices.find((d) => d.name.toLowerCase() === String(args.device_name ?? "").toLowerCase());
-      if (!dev) throw new Error("Matching device not found on track");
+        : (track.devices.find((d) => d.name.toLowerCase() === nameNeedle) ??
+          (nameNeedle ? track.devices.find((d) => d.name.toLowerCase().includes(nameNeedle)) : undefined));
+      if (!dev) {
+        const names = track.devices.map((d) => `"${d.name}" (${d.handleId})`).join(", ");
+        throw new Error(`Matching device not found on "${track.name}". Current devices: ${names || "(none)"}`);
+      }
       await track.deleteDevice(dev);
-      return { deleted: dev.name };
+      return { deleted: dev.name, trackName: track.name };
     },
   },
   {
@@ -1357,12 +1426,13 @@ const TOOLS: McpToolSpec[] = [
       properties: { track_id: { type: "string" }, device_id: { type: "string" }, device_name: { type: "string" } },
     },
     execute: async (args, { host }) => {
-      const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
-      const track = all.find((t) => t.handleId === String(args.track_id));
+      const track = resolveAnyTrack(host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      const nameNeedle = String(args.device_name ?? "").trim().toLowerCase();
       const dev = args.device_id
         ? track.devices.find((d) => d.handleId === String(args.device_id))
-        : track.devices.find((d) => d.name.toLowerCase() === String(args.device_name ?? "").toLowerCase());
+        : (track.devices.find((d) => d.name.toLowerCase() === nameNeedle) ??
+          (nameNeedle ? track.devices.find((d) => d.name.toLowerCase().includes(nameNeedle)) : undefined));
       if (!dev) throw new Error("Matching device not found on track");
       const copy = await track.duplicateDevice(dev);
       return { handleId: copy.handleId, name: copy.name };
@@ -1370,7 +1440,7 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "set_device_params",
-    description: "Adjust parameters on devices in a track chain.",
+    description: "Adjust parameters on devices in a track chain (supports regular, return, and Master via track_id='master').",
     readOnly: false,
     compactInclude: true,
     inputSchema: {
@@ -1393,8 +1463,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, { host }) => {
-      const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
-      const track = all.find((t) => t.handleId === String(args.track_id));
+      const track = resolveAnyTrack(host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       if (!Array.isArray(args.changes)) throw new Error("changes must be an array");
       return applyDeviceParamChanges(args.changes as ParamChange[], track.devices);
@@ -1415,8 +1484,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, ctx) => {
-      const all = [...ctx.host.song.tracks, ...ctx.host.song.returnTracks, ctx.host.song.mainTrack];
-      const track = all.find((t) => t.handleId === String(args.track_id));
+      const track = resolveAnyTrack(ctx.host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       return getChainsStore(ctx).captureTrackChain(
         track,
@@ -1428,7 +1496,8 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "apply_fx_chain",
-    description: "Apply a saved or built-in FX Chain preset onto any track.",
+    description:
+      "Apply a saved or built-in range-safe FX Chain preset (`drum-bus-glue`, `trap-808-knock`, `sub-bass-carve`, `melodic-space`, `dark-trap-bell`, `lofi-tape-warmth`, `edm-supersaw-pump`, `rhodes-neo-soul`, `cinematic-pad-wash`, `vocal-clarity`, `master-bus`) onto any track (including Master via track_id='master').",
     readOnly: false,
     compactInclude: true,
     inputSchema: {
@@ -1441,12 +1510,13 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, ctx) => {
-      const all = [...ctx.host.song.tracks, ...ctx.host.song.returnTracks, ctx.host.song.mainTrack];
-      const track = all.find((t) => t.handleId === String(args.track_id));
+      const track = resolveAnyTrack(ctx.host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       const preset = getChainsStore(ctx).get(String(args.slug));
       if (!preset) throw new Error(`FX chain "${args.slug}" not found`);
-      await captureSessionSnapshot(ctx.host, ctx.snapshots, "mcp:apply_fx_chain", `Before applying chain "${preset.slug}"`);
+      if (!ctx.skipPerToolSnapshot) {
+        await captureSessionSnapshot(ctx.host, ctx.snapshots, "mcp:apply_fx_chain", `Before applying chain "${preset.slug}"`);
+      }
       return getChainsStore(ctx).applyChainToTrack(track, preset, {
         clearExistingEffects: Boolean(args.clear_existing_effects),
       });
@@ -1471,8 +1541,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, { host }) => {
-      const all = [...host.song.tracks, ...host.song.returnTracks, host.song.mainTrack];
-      const track = all.find((t) => t.handleId === String(args.track_id));
+      const track = resolveAnyTrack(host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       if (args.volume !== undefined) {
         const v = Number(args.volume);
@@ -1574,7 +1643,7 @@ const TOOLS: McpToolSpec[] = [
       type: "object",
       properties: { cue_point_id: { type: "string" }, name: { type: "string" } },
     },
-    execute: async (args, { host, snapshots }) => {
+    execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
       const id = typeof args.cue_point_id === "string" ? args.cue_point_id : "";
       const name = typeof args.name === "string" ? args.name.trim().toLowerCase() : "";
       const cp = host.song.cuePoints.find(
@@ -1582,7 +1651,9 @@ const TOOLS: McpToolSpec[] = [
       );
       if (!cp) throw new Error(`Cue point not found (id="${id}", name="${name}")`);
       const removedName = cp.name;
-      await captureSessionSnapshot(host, snapshots, "mcp:delete_cue_point", `Before deleting cue "${removedName}"`);
+      if (!skipPerToolSnapshot) {
+        await captureSessionSnapshot(host, snapshots, "mcp:delete_cue_point", `Before deleting cue "${removedName}"`);
+      }
       await host.song.deleteCuePoint(cp);
       return { deleted: true, name: removedName };
     },
@@ -1678,13 +1749,14 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "osc_write_automation",
-    description: "Write smooth clip automation envelope ramps (Arrangement or Session View) via CadenceOSC sidecar. Supports device/param names or numeric indices.",
+    description: "Write smooth clip automation envelope ramps (Arrangement MIDI clips via Session-slot bridge or Session View clips) via CadenceOSC sidecar. Accepts track_id or track_index, and device/param names or indices.",
     readOnly: false,
     inputSchema: {
       type: "object",
-      required: ["track_index", "clip_index", "points"],
+      required: ["clip_index", "points"],
       properties: {
         view: { type: "string", enum: ["arrangement", "session"] },
+        track_id: { type: "string", description: "Track handleId or name (preferred over track_index)." },
         track_index: { type: "number" },
         clip_index: { type: "number" },
         device_index: { type: "number" },
@@ -1701,38 +1773,51 @@ const TOOLS: McpToolSpec[] = [
         },
       },
     },
-    execute: async (args, { osc }) => {
+    execute: async (args, { host, osc }) => {
       if (!osc) throw new Error("OSC sidecar not initialized");
-      if (!Array.isArray(args.points)) throw new Error("points must be an array");
+      if (!Array.isArray(args.points) || args.points.length === 0) {
+        throw new Error("points must be a non-empty array");
+      }
+      let trackIdx = args.track_index !== undefined ? Number(args.track_index) : -1;
+      if (typeof args.track_id === "string" && args.track_id.trim()) {
+        const resolved = resolveAnyTrack(host, args.track_id);
+        if (!resolved) throw new Error(`Track "${args.track_id}" not found`);
+        trackIdx = host.song.tracks.findIndex((t) => t.handleId === resolved.handleId);
+        if (trackIdx < 0) {
+          throw new Error(`Track "${resolved.name}" is not a regular track with clip automation slots`);
+        }
+      }
+      if (!Number.isInteger(trackIdx) || trackIdx < 0) {
+        throw new Error("Provide a valid track_id or non-negative track_index");
+      }
       const pts = args.points as Array<{ time: number; value: number }>;
       const useArr =
         args.view === "arrangement" ||
         (args.view !== "session" &&
           (typeof args.device_name === "string" || typeof args.param_name === "string"));
-      if (useArr) {
-        const devRef =
-          typeof args.device_name === "string" && args.device_name.trim()
-            ? args.device_name.trim()
-            : Number(args.device_index ?? 0);
-        const paramRef =
-          typeof args.param_name === "string" && args.param_name.trim()
-            ? args.param_name.trim()
-            : Number(args.param_index ?? 0);
-        return osc.writeArrangementAutomation(
-          Number(args.track_index),
-          Number(args.clip_index),
-          devRef,
-          paramRef,
-          pts,
-        );
+      const res = useArr
+        ? await osc.writeArrangementAutomation(
+            trackIdx,
+            Number(args.clip_index),
+            typeof args.device_name === "string" && args.device_name.trim()
+              ? args.device_name.trim()
+              : Number(args.device_index ?? 0),
+            typeof args.param_name === "string" && args.param_name.trim()
+              ? args.param_name.trim()
+              : Number(args.param_index ?? 0),
+            pts,
+          )
+        : await osc.writeClipAutomation(
+            trackIdx,
+            Number(args.clip_index),
+            Number(args.device_index ?? 0),
+            Number(args.param_index ?? 0),
+            pts,
+          );
+      if (!res.ok) {
+        throw new Error(res.error || "CadenceOSC could not write clip automation");
       }
-      return osc.writeClipAutomation(
-        Number(args.track_index),
-        Number(args.clip_index),
-        Number(args.device_index ?? 0),
-        Number(args.param_index ?? 0),
-        pts,
-      );
+      return res;
     },
   },
   {
@@ -1824,7 +1909,9 @@ const TOOLS: McpToolSpec[] = [
         );
       }
 
-      await captureSessionSnapshot(ctx.host, ctx.snapshots, "mcp:load_drum_kit", `Before loading kit "${match.name}" on "${track.name}"`);
+      if (!ctx.skipPerToolSnapshot) {
+        await captureSessionSnapshot(ctx.host, ctx.snapshots, "mcp:load_drum_kit", `Before loading kit "${match.name}" on "${track.name}"`);
+      }
       if (args.replace_existing !== false) {
         for (const dev of [...track.devices]) {
           if (dev.kind === "drum_rack") continue;
@@ -1897,7 +1984,9 @@ const TOOLS: McpToolSpec[] = [
       const samplePath = String(args.sample_path ?? "").trim();
       if (!samplePath) throw new Error("sample_path is required");
 
-      await captureSessionSnapshot(ctx.host, ctx.snapshots, "mcp:load_sample_to_simpler", `Before loading sample onto "${track.name}"`);
+      if (!ctx.skipPerToolSnapshot) {
+        await captureSessionSnapshot(ctx.host, ctx.snapshots, "mcp:load_sample_to_simpler", `Before loading sample onto "${track.name}"`);
+      }
       if (args.replace_existing_instruments !== false) {
         for (const dev of [...track.devices]) {
           if (dev.kind !== "simpler") {
@@ -1956,7 +2045,9 @@ const TOOLS: McpToolSpec[] = [
         throw new Error("pads must be a non-empty array");
       }
 
-      await captureSessionSnapshot(ctx.host, ctx.snapshots, "mcp:build_drum_kit", `Before building custom kit on "${track.name}"`);
+      if (!ctx.skipPerToolSnapshot) {
+        await captureSessionSnapshot(ctx.host, ctx.snapshots, "mcp:build_drum_kit", `Before building custom kit on "${track.name}"`);
+      }
       if (args.replace_existing !== false) {
         for (const dev of [...track.devices]) {
           if (dev.kind === "drum_rack") continue;
@@ -2035,20 +2126,24 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, ctx) => {
-      const allTracks = [...ctx.host.song.tracks, ...ctx.host.song.returnTracks, ctx.host.song.mainTrack];
-      const track = allTracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveAnyTrack(ctx.host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       const query = String(args.query ?? "").trim();
       if (!query) throw new Error("query is required");
 
       const regularIdx = ctx.host.song.tracks.findIndex((t) => t.handleId === track.handleId);
-      if (ctx.osc?.isEnabled() && regularIdx >= 0) {
-        const res = await ctx.osc.loadBrowserItem(
-          regularIdx,
-          query,
-          typeof args.category === "string" ? args.category : "all",
-        );
-        if (res.ok) return { loadedVia: "CadenceOSC", loadedName: res.loadedName };
+      const isMaster = track.handleId === ctx.host.song.mainTrack.handleId;
+      const oscTrackIdx = isMaster ? -1 : regularIdx;
+      const category = typeof args.category === "string" ? args.category : "all";
+      let oscConnected = false;
+      if (ctx.osc?.isEnabled() && (regularIdx >= 0 || isMaster)) {
+        try {
+          const res = await ctx.osc.loadBrowserItem(oscTrackIdx, query, category);
+          oscConnected = true;
+          if (res.ok) return { loadedVia: "CadenceOSC", loadedName: res.loadedName, trackName: track.name };
+        } catch {
+          // OSC unreachable -> fall back below
+        }
       }
 
       const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
@@ -2060,6 +2155,12 @@ const TOOLS: McpToolSpec[] = [
         const hints = (exactPlugin.length ? exactPlugin : searchPlugins(idx, query, undefined, 5)).map(
           (p) => `${p.name} (${p.format})`,
         );
+        if (oscConnected) {
+          throw new Error(
+            `Plugin "${query}" was not found in Ableton Live's Browser via CadenceOSC` +
+              (hints.length ? ` (indexed local plugins: ${hints.join(", ")}).` : "."),
+          );
+        }
         throw new Error(
           `3rd-party plugin "${query}" cannot be loaded natively by Live SDK 1.0 ` +
             (hints.length ? `(found: ${hints.join(", ")}). ` : "") +
@@ -2072,6 +2173,19 @@ const TOOLS: McpToolSpec[] = [
         const dev = await track.insertDevice(query, track.devices.length);
         return { loadedVia: "NativeSDK", handleId: dev.handleId, loadedName: dev.name };
       } catch {
+        if (oscConnected && ctx.osc) {
+          const tokens = query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+          const fallbackToken = tokens[tokens.length - 1] ?? query;
+          const suggestions = await ctx.osc
+            .listBrowserItems(category, fallbackToken, 6, 1200)
+            .catch(() => [] as string[]);
+          throw new Error(
+            `Preset "${query}" was not found in Ableton Live's Browser` +
+              (suggestions.length > 0
+                ? `. Closest Live Browser matches: ${suggestions.join(", ")}.`
+                : ". Try a shorter query or load a native instrument (`Drift`, `Wavetable`, `Electric`, `Analog`)."),
+          );
+        }
         const pluginHints = searchPlugins(idx, query, undefined, 5).map((p) => `${p.name} (${p.format})`);
         throw new Error(
           `Could not load "${query}" natively (Live SDK 1.0 cannot load 3rd-party VST3/AU plugins or Browser presets directly). ` +
