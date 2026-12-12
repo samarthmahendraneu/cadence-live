@@ -92,15 +92,17 @@ export async function handleRestRequest(opts: {
           clips: t.arrangementClips.map((c) => {
             if (c.kind === "midi") {
               const notes = (c as LiveMidiClip).notes;
-              const maxPreview = 72;
+              const maxPreview = 120;
               const step = notes.length > maxPreview ? notes.length / maxPreview : 1;
-              const notesPreview: Array<[number, number, number]> = [];
+              // [startTime, pitch, duration, velocity] — velocity appended as 4th element (backward-compatible)
+              const notesPreview: Array<[number, number, number, number]> = [];
               for (let i = 0; i < Math.min(notes.length, maxPreview); i++) {
                 const n = notes[Math.floor(i * step)]!;
                 notesPreview.push([
                   Number(n.startTime.toFixed(3)),
                   n.pitch,
                   Number(n.duration.toFixed(3)),
+                  Math.max(1, Math.min(127, Math.round(Number.isFinite(n.velocity) ? Number(n.velocity) : 100))),
                 ]);
               }
               return {
@@ -141,6 +143,31 @@ export async function handleRestRequest(opts: {
       await track.insertDevice(body.instrument.trim(), 0);
     }
     return { status: 201, body: { handleId: track.handleId, name: track.name, kind: track.kind } };
+  }
+
+  const stateMatch = pathname.match(/^\/api\/v1\/tracks\/([^/]+)\/state$/);
+  if (method === "POST" && stateMatch) {
+    const denied = requireAdmin();
+    if (denied) return denied;
+    const trackId = decodeURIComponent(stateMatch[1]!);
+    const track = song.tracks.find((t) => t.handleId === trackId);
+    if (!track) return { status: 404, body: { error: `Track "${trackId}" not found` } };
+    for (const key of ["mute", "solo", "arm"] as const) {
+      if (body[key] !== undefined && typeof body[key] !== "boolean") {
+        return { status: 400, body: { error: `"${key}" must be a boolean` } };
+      }
+    }
+    try {
+      if (typeof body.mute === "boolean") track.mute = body.mute;
+      if (typeof body.solo === "boolean") track.solo = body.solo;
+      if (typeof body.arm === "boolean") track.arm = body.arm;
+    } catch (err) {
+      return { status: 400, body: { error: (err as Error).message } };
+    }
+    return {
+      status: 200,
+      body: { handleId: track.handleId, name: track.name, mute: track.mute, solo: track.solo, arm: track.arm },
+    };
   }
 
   const clipsMatch = pathname.match(/^\/api\/v1\/tracks\/([^/]+)\/clips$/);

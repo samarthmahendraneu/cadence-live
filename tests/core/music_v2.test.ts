@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { critiqueMidiClip } from "../../src/core/music/critic.js";
 import { expandDrumPattern } from "../../src/core/music/drums.js";
+import { compareMidiRegisters, transposeMidiOctaves } from "../../src/core/music/register.js";
 import { DEFAULT_TIME_SIGNATURE, type MidiNote } from "../../src/core/music/theory.js";
 import { enforceGaps, runMelodyValidators } from "../../src/core/music/validators.js";
 
@@ -143,4 +144,18 @@ test("v2 Symbolic Music Critic scores musical clips high and flags clashes, flat
   assert.equal(badReport.passed, false);
   assert.ok(badReport.issues.some((i) => i.category === "harmonic_clash"));
   assert.ok(badReport.issues.some((i) => i.category === "dynamics"));
+});
+
+test("whole-octave comparisons correct an unsuitable register and preserve musical detail", () => {
+  const notes: MidiNote[] = [
+    { pitch: 30, startTime: 0, duration: 0.5, velocity: 90, probability: 0.6, releaseVelocity: 56 },
+    { pitch: 34, startTime: 0, duration: 1, velocity: 65 },
+  ];
+  const melody = compareMidiRegisters(notes, "melody");
+  assert.equal(melody?.recommendedOctaveShift, 3);
+  assert.equal(melody?.candidates.length, 3);
+  assert.deepEqual(transposeMidiOctaves(notes, melody.recommendedOctaveShift), notes.map((note) => ({ ...note, pitch: note.pitch + 36 })));
+  assert.equal(compareMidiRegisters(notes, "bass")?.recommendedOctaveShift, 1);
+  assert.equal(compareMidiRegisters(notes, "drums"), null);
+  assert.equal(transposeMidiOctaves(notes, -3), null);
 });

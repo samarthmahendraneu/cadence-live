@@ -48,6 +48,64 @@ function httpReq(opts: {
   });
 }
 
+test("MCP compares and fits MIDI octaves in their section and preserves explicit octave edits", async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-midi-register-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const host = createDemoLiveHost(tmp);
+  const snapshots = new SnapshotStore(tmp);
+  const context = { host, snapshots, scope: "admin" as const, skipPerToolSnapshot: true };
+  const track = await host.song.createMidiTrack();
+  track.name = "Lead";
+  const keys = await host.song.createMidiTrack();
+  keys.name = "Keys";
+  const notes = [{ pitch: 60, startTime: 0.5, duration: 0.5, probability: 0.6 }];
+  const sibling = await keys.createMidiClip!(32, 4);
+  sibling.notes = notes;
+  const candidate = { track_id: track.handleId, start_beat: 32, duration_beats: 4, notes, validate_scale: false };
+  const compare = async (start_beat: number) => await executeMcpTool(
+    "critique_midi_clip", { ...candidate, start_beat }, { ...context, scope: "readonly" },
+  ) as { registerComparison: { candidates: unknown[]; recommendedOctaveShift: number } };
+  assert.equal((await compare(32)).registerComparison.recommendedOctaveShift, 1);
+  assert.equal((await compare(32)).registerComparison.candidates.length, 3);
+  assert.equal((await compare(40)).registerComparison.recommendedOctaveShift, 0);
+
+  const created = await executeMcpTool("create_midi_clip", { ...candidate, fit_register: true }, context) as {
+    handleId: string;
+    register: { octaveShift: number };
+  };
+  assert.equal(created.register.octaveShift, 1);
+  const clip = track.arrangementClips[0];
+  assert.ok(clip?.kind === "midi" && "notes" in clip);
+  assert.deepEqual(clip.notes, [{ ...notes[0], pitch: 72 }]);
+  const edit = { track_id: track.handleId, clip_id: created.handleId };
+  await assert.rejects(executeMcpTool("edit_midi_clip", { ...edit, name: "Invalid", octave_shift: 9 }, context), /outside MIDI/);
+  assert.notEqual(clip.name, "Invalid");
+  await executeMcpTool("edit_midi_clip", { ...edit, octave_shift: -1 }, context);
+  assert.deepEqual(clip.notes, notes);
+
+  // Direct writes without opt-in continue to preserve the submitted octave.
+  await executeMcpTool("create_midi_clip", { ...candidate, start_beat: 40, notes: [{ ...notes[0], pitch: 24 }] }, context);
+  const exact = track.arrangementClips[1];
+  assert.ok(exact?.kind === "midi" && "notes" in exact);
+  assert.deepEqual(exact.notes, [{ ...notes[0], pitch: 24 }]);
+
+  const siblingSlot = await keys.clipSlots[0]!.createMidiClip(4);
+  siblingSlot.notes = notes;
+  const session = await executeMcpTool("create_session_midi_clip", { ...candidate, slot_index: 0, fit_register: true }, context) as {
+    handleId: string;
+    register: { octaveShift: number };
+  };
+  assert.equal(session.register.octaveShift, 1);
+  await executeMcpTool("edit_midi_clip", { track_id: track.handleId, clip_id: session.handleId, octave_shift: -1 }, context);
+  const sessionClip = track.clipSlots[0]!.clip;
+  assert.ok(sessionClip?.kind === "midi" && "notes" in sessionClip);
+  assert.deepEqual(sessionClip.notes, notes);
+
+  await track.insertDevice("Drum Rack", 0);
+  await assert.rejects(executeMcpTool("edit_midi_clip", { ...edit, octave_shift: 1 }, context), /specific pads/);
+  assert.deepEqual(clip.notes, notes);
+});
+
 test("Loopback MCP (2025-03-26) + REST Bridge enforces auth, read-only scopes, CSRF, and executes DAW tools", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-bridge-"));
   const host = createDemoLiveHost(tmp);
@@ -192,6 +250,83 @@ test("Loopback MCP (2025-03-26) + REST Bridge enforces auth, read-only scopes, C
     assert.equal(midiRes.headers["content-type"], "audio/midi");
     const decoded = decodeMidiFile(midiRes.raw);
     assert.equal(decoded.notes.length, 4);
+
+    // 8. GET /api/v1/tracks notesPreview is a backward-compatible 4-tuple [start, pitch, duration, velocity]
+    const tracksJson = JSON.parse(roTracks.raw.toString("utf8")) as {
+      tracks: Array<{ clips: Array<{ kind: string; notesPreview?: number[][] }> }>;
+    };
+    const previews = tracksJson.tracks.flatMap((t) => t.clips).filter((c) => c.kind === "midi");
+    assert.ok(previews.length > 0);
+    for (const c of previews) {
+      assert.ok(Array.isArray(c.notesPreview));
+      assert.ok(c.notesPreview!.length <= 120);
+      for (const tuple of c.notesPreview!) {
+        assert.equal(tuple.length, 4);
+        assert.ok(Number.isInteger(tuple[3]) && tuple[3]! >= 1 && tuple[3]! <= 127);
+      }
+    }
+
+    // 9. POST /api/v1/tracks/:trackId/state toggles mute/solo/arm (admin only)
+    const stateTrack = host.song.tracks[1]!;
+    const statePath = `/api/v1/tracks/${encodeURIComponent(stateTrack.handleId)}/state`;
+    const roState = await httpReq({
+      port,
+      method: "POST",
+      path: statePath,
+      headers: { Authorization: `Bearer ${cfg.bridgeReadOnlyToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ mute: true }),
+    });
+    assert.equal(roState.status, 403);
+    assert.equal(stateTrack.mute, false);
+
+    const adminState = await httpReq({
+      port,
+      method: "POST",
+      path: statePath,
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ mute: true, solo: true, arm: true }),
+    });
+    assert.equal(adminState.status, 200);
+    const stateBody = JSON.parse(adminState.raw.toString("utf8")) as {
+      handleId: string;
+      name: string;
+      mute: boolean;
+      solo: boolean;
+      arm: boolean;
+    };
+    assert.deepEqual(stateBody, { handleId: stateTrack.handleId, name: stateTrack.name, mute: true, solo: true, arm: true });
+    assert.equal(stateTrack.mute, true);
+    assert.equal(stateTrack.solo, true);
+    assert.equal(stateTrack.arm, true);
+
+    const partialState = await httpReq({
+      port,
+      method: "POST",
+      path: statePath,
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ solo: false }),
+    });
+    assert.equal(partialState.status, 200);
+    assert.equal(stateTrack.solo, false);
+    assert.equal(stateTrack.mute, true);
+
+    const badState = await httpReq({
+      port,
+      method: "POST",
+      path: statePath,
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ mute: "yes" }),
+    });
+    assert.equal(badState.status, 400);
+
+    const missingState = await httpReq({
+      port,
+      method: "POST",
+      path: "/api/v1/tracks/does-not-exist/state",
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ mute: true }),
+    });
+    assert.equal(missingState.status, 404);
   } finally {
     await bridge.stop();
     fs.rmSync(tmp, { recursive: true, force: true });

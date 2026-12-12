@@ -7,7 +7,12 @@ import {
   formatSessionDiff,
   snapshotToLightState,
 } from "../agent/session-diff.js";
-import { captureAbletonAudio, isAudioTapInstalled } from "../core/audio/live-capture.js";
+import {
+  captureAbletonAudio,
+  captureReferenceAudio,
+  isAudioTapInstalled,
+} from "../core/audio/live-capture.js";
+import { combineAuditionAudio, prepareSampleAudition, samplePreviewFormat } from "../core/audio/audition.js";
 import { sliceWavFileToDirectory } from "../core/audio/slicer.js";
 import {
   analyzeWavFile,
@@ -34,6 +39,7 @@ import {
   encodeMultiTrackMidiFile,
 } from "../core/midi/smf.js";
 import { critiqueMidiClip } from "../core/music/critic.js";
+import { compareMidiRegisters, transposeMidiOctaves } from "../core/music/register.js";
 import {
   clipColorForTrack,
   DEFAULT_TIME_SIGNATURE,
@@ -45,14 +51,20 @@ import { runMelodyValidators } from "../core/music/validators.js";
 import { assertPathInside } from "../core/security.js";
 import type { SnapshotStore } from "../core/snapshots/store.js";
 import { CADENCE_VERSION } from "../core/version.js";
-import type { LiveAudioClip, LiveHost, LiveMidiClip } from "../live/adapter.js";
+import type { LiveAudioClip, LiveHost, LiveMidiClip, LiveSong, LiveTrack } from "../live/adapter.js";
 import {
   buildSessionContext,
   getSongTimeSignature,
   isDrumTrack,
   readDrumPadMap,
+  readSiblingMidi,
 } from "../live/context-builder.js";
 import { buildPadsIntoRack } from "../live/drum-kits.js";
+import {
+  auditionInstrumentCandidates,
+  BROWSER_PRESET_CATEGORIES,
+  INSTRUMENT_CATEGORIES,
+} from "../live/instrument-audition.js";
 import {
   applyDeviceParamChanges,
   applyMixABState,
@@ -96,8 +108,18 @@ export interface McpContext {
   abState?: MixABController;
   providerOverride?: LLMProvider;
   inlineAudioForAgent?: boolean;
+  signal?: AbortSignal;
+  /** Test hook for an Ableton audition without native audio capture. */
+  _instrumentCaptureOverride?: Parameters<typeof captureAbletonAudio>[0]["_captureOverride"];
   /** Skip redundant per-tool full-session snapshots when caller already captured a pre-turn snapshot */
   skipPerToolSnapshot?: boolean;
+  /** Test hook: override reference audio capture execution in unit tests */
+  _referenceCaptureFn?: (req: {
+    outPath: string;
+    durationSec: number;
+    processHint: string;
+    excludeProcess?: string;
+  }) => Promise<{ mode?: string }>;
 }
 
 const MIDI_NOTE_ITEM_SCHEMA = {
@@ -114,6 +136,70 @@ const MIDI_NOTE_ITEM_SCHEMA = {
     releaseVelocity: { type: "number" },
   },
 };
+
+const FIT_REGISTER_SCHEMA = {
+  type: "boolean",
+  description: "Compare whole-clip octaves and apply the best register for a generated bass, chord or melody part. Omit for deliberately specified pitches, drum pads and sample triggers.",
+};
+
+function findMidiClip(track: LiveTrack, clipId: string): { clip: LiveMidiClip; slotIndex?: number } {
+  const arrangementClip = track.arrangementClips.find((clip) => clip.handleId === clipId);
+  if (arrangementClip?.kind === "midi") return { clip: arrangementClip as LiveMidiClip };
+  const slotIndex = track.clipSlots.findIndex((slot) => slot.clip?.handleId === clipId);
+  const sessionClip = track.clipSlots[slotIndex]?.clip;
+  if (sessionClip?.kind === "midi") return { clip: sessionClip as LiveMidiClip, slotIndex };
+  throw new Error(`MIDI clip "${clipId}" not found on "${track.name}"`);
+}
+
+function prepareMidiWrite(
+  args: Record<string, unknown>,
+  song: LiveSong,
+  track: LiveTrack,
+  rawNotes: MidiNote[],
+  timing: { startBeat: number; duration: number; slotIndex?: number },
+) {
+  const drum = isDrumTrack(track);
+  const role = inferTrackRole(track.name, drum);
+  let notes = rawNotes;
+  if (Array.isArray(args.notes) && !drum && args.validate_scale !== false) {
+    notes = runMelodyValidators(rawNotes, {
+      scaleMode: song.scaleMode,
+      scaleName: song.scaleName,
+      rootNote: song.rootNote,
+      scaleIntervals: song.scaleIntervals,
+      timeSignature: getSongTimeSignature(song),
+      clipDuration: timing.duration,
+      role,
+      slideMode: Boolean(args.slide_mode),
+      allowBorrowedChords: Boolean(args.allow_borrowed_chords),
+      maxOnsetsPerBar: role === "chords" || role === "bass" ? 16 : 8,
+    }).notes;
+  }
+
+  let octaveShift: number | undefined;
+  if (args.octave_shift !== undefined) {
+    if (args.fit_register === true || Array.isArray(args.notes)) {
+      throw new Error("Use octave_shift by itself to transpose existing MIDI notes.");
+    }
+    if (drum) throw new Error("Drum Rack notes address specific pads and cannot be shifted by octave.");
+    if (typeof args.octave_shift !== "number" || !Number.isInteger(args.octave_shift) || Math.abs(args.octave_shift) > 10) {
+      throw new Error("octave_shift must be an integer from -10 to 10.");
+    }
+    const shifted = transposeMidiOctaves(notes, args.octave_shift);
+    if (!shifted) throw new Error("This octave shift would move notes outside MIDI pitches 0–127.");
+    notes = shifted;
+    octaveShift = args.octave_shift;
+  } else if (args.fit_register === true) {
+    octaveShift = 0;
+    if (role !== "drums" && role !== "unknown") {
+      const { siblingNotes } = readSiblingMidi(song, track.handleId, timing.startBeat, timing.duration, timing.slotIndex);
+      octaveShift = compareMidiRegisters(notes, role, siblingNotes)?.recommendedOctaveShift ?? 0;
+      if (octaveShift !== 0) notes = transposeMidiOctaves(notes, octaveShift) ?? notes;
+    }
+  }
+
+  return { notes, drum, ...(octaveShift !== undefined ? { register: { octaveShift } } : {}) };
+}
 
 function getChainsStore(ctx: McpContext): FxChainStore {
   if (ctx.chains) return ctx.chains;
@@ -516,6 +602,132 @@ const TOOLS: McpToolSpec[] = [
     },
   },
   {
+    name: "listen_to_reference",
+    description:
+      "Capture live reference audio from a browser or music app (YouTube in Google Chrome/Safari/Arc/Brave/Firefox, Spotify, Apple Music, or System Audio excluding Ableton Live) via macOS CoreAudio Process Tap, analyze broadcast LUFS/6-band spectrum/stereo width/key, and send the real reference audio to a multimodal audio model so you can build an original Ableton track inspired by its groove, vibe, and tonal balance — and A/B mix-match against it.",
+    readOnly: true,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        app: {
+          type: "string",
+          description:
+            "Use an explicit app name such as 'Google Chrome', 'Safari', or 'Spotify' when known. 'auto' requires one detectable active app outside Ableton Live. Use 'system' for all output outside Ableton Live only when the user explicitly requests system audio.",
+        },
+        duration_sec: {
+          type: "number",
+          description: "Seconds of reference audio to capture (default: 12, range: 3–20).",
+        },
+        question: {
+          type: "string",
+          description: "Optional focus question for perceptual reference analysis.",
+        },
+        mono: {
+          type: "boolean",
+          description: "Downmix model attachment to mono (default: true; stereo correlation is still measured from the raw stereo WAV).",
+        },
+      },
+    },
+    execute: async (args, ctx) => {
+      const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
+      const app = typeof args.app === "string" && args.app.trim() ? args.app.trim() : "auto";
+      const durationSec = args.duration_sec !== undefined ? Number(args.duration_sec) : 12;
+
+      const res = await captureReferenceAudio({
+        storageDir,
+        app,
+        durationSec,
+        mono: args.mono !== undefined ? Boolean(args.mono) : true,
+        fallbackBpm: ctx.host.song.tempo || 120,
+        bridgeAdminToken: ctx.config?.bridgeAdminToken,
+        _captureFn: ctx._referenceCaptureFn,
+      });
+
+      const question =
+        typeof args.question === "string" && args.question.trim()
+          ? args.question.trim()
+          : "Analyze this reference track's tempo feel, rhythmic pocket/swing, drum layering, bass weight, harmonic mood, synth/instrument timbre, stereo width, and tonal balance so we can build an original Ableton Live 12 session inspired by this vibe (without copying melodies verbatim).";
+
+      let perceptualCritique: string | undefined;
+      let listenerModel: string | undefined;
+
+      const cfg = ctx.config;
+      const canInlineCritique =
+        !ctx.inlineAudioForAgent &&
+        !res.prepared.isSilent &&
+        (ctx.providerOverride ||
+          (cfg?.provider &&
+            cfg?.model &&
+            supportsNativeAudioModel(cfg.provider, cfg.model) &&
+            (cfg.apiKey || cfg.provider === "ollama" || cfg.provider === "custom")));
+
+      if (canInlineCritique) {
+        const listener = ctx.providerOverride ?? createProvider(cfg as CadenceConfig);
+        listenerModel = listener.model;
+        const prompt = [
+          question,
+          res.dsp ? `\nMeasured DSP telemetry: ${res.dsp.summary}` : "",
+        ]
+          .filter(Boolean)
+          .join("");
+        const reply = await listener.complete({
+          messages: [
+            {
+              role: "system",
+              content:
+                "You are an expert Ableton Live 12 producer and mix engineer listening to a live reference track. Extract its musical DNA (groove, tempo feel, drum bounce, bass weight, harmony color, sound design palette, and spectral/mix balance) cleanly so an original inspired arrangement can be built.",
+            },
+            {
+              role: "user",
+              content: prompt,
+              audioAttachments: [res.prepared.attachment],
+            },
+          ],
+        });
+        perceptualCritique = reply.message.content ?? undefined;
+      }
+
+      return {
+        captureSource: res.captureSource,
+        app: res.app,
+        tapMode: res.tapMode,
+        wavPath: res.wavPath,
+        audioTapInstalled: isAudioTapInstalled(storageDir),
+        dsp: res.dsp
+          ? {
+              lufsIntegrated: res.dsp.lufsIntegrated,
+              truePeakDbtp: res.dsp.truePeakDbtp,
+              crestFactorDb: res.dsp.crestFactorDb,
+              stereo: res.dsp.stereo,
+              sixBandEnergy: res.dsp.sixBandEnergy,
+              harmony: {
+                estimatedKey: res.dsp.harmony.estimatedKey,
+                estimatedScale: res.dsp.harmony.estimatedScale,
+                confidence: res.dsp.harmony.confidence,
+              },
+              summary: res.dsp.summary,
+            }
+          : null,
+        audioMeta: {
+          format: res.prepared.attachment.format,
+          sampleRate: res.prepared.sampleRate,
+          channels: res.prepared.channels,
+          durationSec: res.prepared.durationSec,
+          bytes: res.prepared.bytes,
+          peakDb: res.prepared.peakDb,
+          rmsDb: res.prepared.rmsDb,
+          isSilent: res.prepared.isSilent,
+        },
+        ...(res.warning ? { warning: res.warning } : {}),
+        ...(perceptualCritique ? { listenerModel, perceptualCritique } : {}),
+        ...(ctx.inlineAudioForAgent && !res.prepared.isSilent
+          ? { __audioAttachment: res.prepared.attachment }
+          : {}),
+      };
+    },
+  },
+  {
     name: "compare_reference_wav",
     description: "Compare an AudioTrack (or target WAV file path) against a commercial reference WAV path.",
     readOnly: true,
@@ -558,7 +770,7 @@ const TOOLS: McpToolSpec[] = [
   {
     name: "critique_midi_clip",
     description:
-      "Run the deterministic Symbolic Music Critic on a MIDI clip or candidate notes array (checks scale fit, sibling harmonic clashes, kick-bass lock, register separation, voice-leading, and dynamics).",
+      "Check scale fit, groove, harmony, dynamics and register on a MIDI clip or candidate notes. For tonal parts, registerComparison compares up to three playable octave placements and returns recommendedOctaveShift. This is a MIDI analysis and does not play audio.",
     readOnly: true,
     compactInclude: true,
     inputSchema: {
@@ -567,6 +779,8 @@ const TOOLS: McpToolSpec[] = [
         track_id: { type: "string" },
         clip_id: { type: "string" },
         role: { type: "string", enum: ["drums", "bass", "chords", "melody", "unknown"] },
+        start_beat: { type: "number", description: "Arrangement beat of candidate notes, for comparison against simultaneous tracks." },
+        slot_index: { type: "integer", minimum: 0, description: "Session scene index of candidate notes, when comparing Session clips." },
         duration_beats: { type: "number" },
         notes: { type: "array", items: MIDI_NOTE_ITEM_SCHEMA },
       },
@@ -574,43 +788,37 @@ const TOOLS: McpToolSpec[] = [
     execute: async (args, { host }) => {
       let notes: MidiNote[] = [];
       let totalBeats = Number(args.duration_beats ?? 16);
+      let startBeat = Number(args.start_beat ?? 0);
+      let slotIndex = typeof args.slot_index === "number" ? args.slot_index : undefined;
       let role: TrackRole = (args.role as TrackRole) ?? "melody";
       const track = args.track_id ? host.song.tracks.find((t) => t.handleId === String(args.track_id)) : undefined;
 
       if (Array.isArray(args.notes)) {
         notes = args.notes as MidiNote[];
       } else if (track && args.clip_id) {
-        const clip =
-          track.arrangementClips.find((c) => c.handleId === String(args.clip_id)) ??
-          track.clipSlots.map((s) => s.clip).find((c) => c && c.handleId === String(args.clip_id));
-        if (!clip || clip.kind !== "midi") throw new Error(`MIDI clip "${args.clip_id}" not found`);
-        notes = (clip as LiveMidiClip).notes;
+        const location = findMidiClip(track, String(args.clip_id));
+        const { clip } = location;
+        notes = clip.notes;
         totalBeats = clip.duration;
+        startBeat = clip.startTime;
+        slotIndex = location.slotIndex;
       } else {
         throw new Error("Provide notes[] or track_id + clip_id");
       }
-
-      if (track && !args.role) {
-        role = inferTrackRole(track.name, isDrumTrack(track));
+      if (!Number.isFinite(startBeat) || !Number.isFinite(totalBeats) || totalBeats <= 0) {
+        throw new Error("Provide a finite start beat and positive duration.");
+      }
+      if (slotIndex !== undefined && (!Number.isInteger(slotIndex) || slotIndex < 0)) {
+        throw new Error("slot_index must be a non-negative integer.");
       }
 
-      const siblingNotes: MidiNote[] = [];
-      const kickBeats: number[] = [];
-      for (const sib of host.song.tracks) {
-        if (track && sib.handleId === track.handleId) continue;
-        const first = sib.arrangementClips[0];
-        if (!first || first.kind !== "midi") continue;
-        const sibNotes = (first as LiveMidiClip).notes;
-        if (isDrumTrack(sib)) {
-          for (const n of sibNotes) {
-            if (n.pitch === 35 || n.pitch === 36) kickBeats.push(n.startTime);
-          }
-        } else {
-          siblingNotes.push(...sibNotes);
-        }
+      if (track) {
+        if (isDrumTrack(track)) role = "drums";
+        else if (!args.role) role = inferTrackRole(track.name, false);
       }
 
-      return critiqueMidiClip({
+      const { siblingNotes, kickBeats } = readSiblingMidi(host.song, track?.handleId, startBeat, totalBeats, slotIndex);
+      const report = critiqueMidiClip({
         notes,
         role,
         totalBeats,
@@ -624,6 +832,7 @@ const TOOLS: McpToolSpec[] = [
         siblingNotes,
         kickBeats,
       });
+      return { ...report, registerComparison: compareMidiRegisters(notes, role, siblingNotes) };
     },
   },
   {
@@ -878,7 +1087,7 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "create_midi_clip",
-    description: "Create an Arrangement MIDI clip on a MIDI track with validated notes (supports probability, velocityDeviation, slide_mode, allow_borrowed_chords).",
+    description: "Create an Arrangement MIDI clip with validated notes and optional register fitting (supports probability, velocityDeviation, slide_mode, allow_borrowed_chords, fit_register).",
     readOnly: false,
     compactInclude: true,
     inputSchema: {
@@ -893,6 +1102,7 @@ const TOOLS: McpToolSpec[] = [
         validate_scale: { type: "boolean" },
         slide_mode: { type: "boolean" },
         allow_borrowed_chords: { type: "boolean" },
+        fit_register: FIT_REGISTER_SCHEMA,
       },
     },
     execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
@@ -910,35 +1120,21 @@ const TOOLS: McpToolSpec[] = [
 
       const start = Math.max(0, rawStart);
       const dur = Math.max(0.25, rawDur);
-      const rawNotes = args.notes as MidiNote[];
-      const drum = isDrumTrack(track);
-      const role = inferTrackRole(track.name, drum);
-      const finalNotes =
-        drum || args.validate_scale === false
-          ? rawNotes
-          : runMelodyValidators(rawNotes, {
-              scaleMode: host.song.scaleMode,
-              scaleName: host.song.scaleName,
-              rootNote: host.song.rootNote,
-              scaleIntervals: host.song.scaleIntervals,
-              timeSignature: getSongTimeSignature(host.song),
-              clipDuration: dur,
-              role,
-              slideMode: Boolean(args.slide_mode),
-              allowBorrowedChords: Boolean(args.allow_borrowed_chords),
-              maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 16 : 8,
-            }).notes;
+      const { notes, drum, register } = prepareMidiWrite(args, host.song, track, args.notes as MidiNote[], {
+        startBeat: start,
+        duration: dur,
+      });
 
       const clip = await track.createMidiClip(start, dur);
       if (typeof args.name === "string" && args.name.trim()) clip.name = args.name.trim();
-      clip.notes = finalNotes;
+      clip.notes = notes;
       clip.color = clipColorForTrack(track.name, drum);
-      return { handleId: clip.handleId, name: clip.name, noteCount: clip.notes.length };
+      return { handleId: clip.handleId, name: clip.name, noteCount: clip.notes.length, ...(register ? { register } : {}) };
     },
   },
   {
     name: "edit_midi_clip",
-    description: "Edit an existing Arrangement MIDI clip in-place (rename, mute/unmute, or replace its MIDI notes without creating duplicate tracks/clips).",
+    description: "Edit an existing Arrangement or Session MIDI clip in place. Rename, mute, replace notes, fit the register, or move existing notes by whole octaves while preserving expression and timing.",
     readOnly: false,
     compactInclude: true,
     inputSchema: {
@@ -953,44 +1149,37 @@ const TOOLS: McpToolSpec[] = [
         validate_scale: { type: "boolean" },
         slide_mode: { type: "boolean" },
         allow_borrowed_chords: { type: "boolean" },
+        fit_register: FIT_REGISTER_SCHEMA,
+        octave_shift: { type: "integer", minimum: -10, maximum: 10, description: "Transpose existing tonal notes by signed octaves. Omit notes and fit_register when using this." },
       },
     },
     execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
       const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
       if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
-      const clip = track.arrangementClips.find((c) => c.handleId === String(args.clip_id));
-      if (!clip || clip.kind !== "midi") throw new Error(`Arrangement MIDI clip "${args.clip_id}" not found`);
-      const midiClip = clip as LiveMidiClip;
+      const { clip: midiClip, slotIndex } = findMidiClip(track, String(args.clip_id));
+      const hasReplacement = Array.isArray(args.notes);
+      const prepared = hasReplacement || args.octave_shift !== undefined || args.fit_register === true
+        ? prepareMidiWrite(args, host.song, track, hasReplacement ? args.notes as MidiNote[] : midiClip.notes, {
+            startBeat: midiClip.startTime,
+            duration: midiClip.duration,
+            slotIndex,
+          })
+        : undefined;
       if (!skipPerToolSnapshot) {
         await captureSessionSnapshot(host, snapshots, "mcp:edit_midi_clip", `Before editing "${midiClip.name}" on "${track.name}"`);
       }
 
       if (typeof args.name === "string" && args.name.trim()) midiClip.name = args.name.trim();
       if (typeof args.muted === "boolean") midiClip.muted = args.muted;
-      if (Array.isArray(args.notes)) {
-        const drum = isDrumTrack(track);
-        const role = inferTrackRole(track.name, drum);
-        midiClip.notes =
-          drum || args.validate_scale === false
-            ? (args.notes as MidiNote[])
-            : runMelodyValidators(args.notes as MidiNote[], {
-                scaleMode: host.song.scaleMode,
-                scaleName: host.song.scaleName,
-                rootNote: host.song.rootNote,
-                scaleIntervals: host.song.scaleIntervals,
-                timeSignature: getSongTimeSignature(host.song),
-                clipDuration: midiClip.duration,
-                role,
-                slideMode: Boolean(args.slide_mode),
-                allowBorrowedChords: Boolean(args.allow_borrowed_chords),
-                maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 16 : 8,
-              }).notes;
+      if (prepared && (hasReplacement || prepared.register?.octaveShift)) {
+        midiClip.notes = prepared.notes;
       }
       return {
         handleId: midiClip.handleId,
         name: midiClip.name,
         noteCount: midiClip.notes.length,
         muted: midiClip.muted,
+        ...(prepared?.register ? { register: prepared.register } : {}),
       };
     },
   },
@@ -1050,7 +1239,7 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "create_session_midi_clip",
-    description: "Create a Session View MIDI clip in a specific track's clip slot (0-based slot_index).",
+    description: "Create a Session View MIDI clip in a specific track's clip slot (0-based slot_index) with optional register fitting.",
     readOnly: false,
     compactInclude: true,
     inputSchema: {
@@ -1065,45 +1254,37 @@ const TOOLS: McpToolSpec[] = [
         validate_scale: { type: "boolean" },
         slide_mode: { type: "boolean" },
         allow_borrowed_chords: { type: "boolean" },
+        fit_register: FIT_REGISTER_SCHEMA,
       },
     },
     execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
       const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
       if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
       const slotIdx = Math.round(Number(args.slot_index));
+      if (!Array.isArray(args.notes)) throw new Error("notes must be an array");
+      const rawDuration = Number(args.duration_beats);
+      if (!Number.isFinite(rawDuration)) throw new Error("duration_beats must be a finite number");
+      const dur = Math.max(0.25, rawDuration);
+      const { notes, drum, register } = prepareMidiWrite(args, host.song, track, args.notes as MidiNote[], {
+        startBeat: 0,
+        duration: dur,
+        slotIndex: slotIdx,
+      });
       while (track.clipSlots.length <= slotIdx && slotIdx >= 0 && slotIdx < 32) {
         await host.song.createScene(host.song.scenes.length);
       }
       const slot = track.clipSlots[slotIdx];
       if (!slot) throw new Error(`Clip slot index ${slotIdx} out of range`);
-      if (!Array.isArray(args.notes)) throw new Error("notes must be an array");
 
       if (!skipPerToolSnapshot) {
         await captureSessionSnapshot(host, snapshots, "mcp:create_session_midi_clip", `Before Session clip on "${track.name}" slot ${slotIdx + 1}`);
       }
       if (slot.clip) await slot.deleteClip();
-      const dur = Math.max(0.25, Number(args.duration_beats));
       const clip = await slot.createMidiClip(dur);
       if (typeof args.name === "string" && args.name.trim()) clip.name = args.name.trim();
-      const drum = isDrumTrack(track);
-      const role = inferTrackRole(track.name, drum);
-      clip.notes =
-        drum || args.validate_scale === false
-          ? (args.notes as MidiNote[])
-          : runMelodyValidators(args.notes as MidiNote[], {
-              scaleMode: host.song.scaleMode,
-              scaleName: host.song.scaleName,
-              rootNote: host.song.rootNote,
-              scaleIntervals: host.song.scaleIntervals,
-              timeSignature: getSongTimeSignature(host.song),
-              clipDuration: dur,
-              role,
-              slideMode: Boolean(args.slide_mode),
-              allowBorrowedChords: Boolean(args.allow_borrowed_chords),
-              maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 16 : 8,
-            }).notes;
+      clip.notes = notes;
       clip.color = clipColorForTrack(track.name, drum);
-      return { slotIndex: slotIdx, handleId: clip.handleId, name: clip.name, noteCount: clip.notes.length };
+      return { slotIndex: slotIdx, handleId: clip.handleId, name: clip.name, noteCount: clip.notes.length, ...(register ? { register } : {}) };
     },
   },
   {
@@ -1935,7 +2116,7 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "search_samples",
-    description: "Search real WAV/AIF/FLAC samples across Ableton Core Library, User Library, Factory Packs, Splice, and configured extra sample folders.",
+    description: "Search real WAV/AIF/FLAC samples across Ableton Core Library, User Library, Factory Packs, Splice, and configured extra sample folders. Use auditionable_only to find WAV or AIFF candidates for audition_samples.",
     readOnly: true,
     compactInclude: true,
     inputSchema: {
@@ -1947,13 +2128,17 @@ const TOOLS: McpToolSpec[] = [
           enum: ["all", "kick", "snare", "hihat", "clap", "rim", "tom", "cymbal", "808", "bass", "vocal", "perc", "synth", "fx", "loop", "other"],
         },
         limit: { type: "number" },
+        auditionable_only: { type: "boolean", description: "Filter to file extensions supported by audition_samples. File contents are checked when auditioning." },
       },
     },
     execute: async (args, ctx) => {
       const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
       const idx = loadLibraryIndex(storageDir);
+      const searchIndex = args.auditionable_only === true
+        ? { ...idx, samples: idx.samples.filter((sample) => samplePreviewFormat(sample.path) !== null) }
+        : idx;
       const hits = searchSamples(
-        idx,
+        searchIndex,
         typeof args.query === "string" ? args.query : "",
         typeof args.category === "string" ? args.category : undefined,
         Number(args.limit ?? 35),
@@ -1961,7 +2146,99 @@ const TOOLS: McpToolSpec[] = [
       return {
         totalSamples: idx.samples.length,
         scannedAt: idx.scannedAt || null,
-        matches: hits,
+        matches: hits.map((sample) => ({ ...sample, previewFormat: samplePreviewFormat(sample.path) })),
+      };
+    },
+  },
+  {
+    name: "audition_samples",
+    description: "Compare two or three indexed sample files from search_samples before committing a sample. Returns timing, dynamics, and spectral measurements. Audio-capable models hear the level-matched A/B/C preview as one WAV, with no edits to the Live set.",
+    readOnly: true,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      required: ["sample_paths"],
+      properties: {
+        sample_paths: { type: "array", minItems: 2, maxItems: 3, uniqueItems: true, items: { type: "string" } },
+        question: { type: "string", description: "Production goal to judge against, including the sample's musical role and any sounds it needs to complement." },
+      },
+      additionalProperties: false,
+    },
+    execute: async (args, ctx) => {
+      const paths = args.sample_paths;
+      if (!Array.isArray(paths) || paths.length < 2 || paths.length > 3 ||
+        paths.some((p) => typeof p !== "string" || !path.isAbsolute(p)) || new Set(paths.map((p) => path.resolve(p))).size !== paths.length) {
+        throw new Error("Provide two or three distinct sample_paths from search_samples");
+      }
+
+      const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
+      const indexed = new Map(loadLibraryIndex(storageDir).samples.map((s) => [s.path, s]));
+      const previews: Parameters<typeof combineAuditionAudio>[0] = [];
+      const candidates = paths.map((candidatePath, i) => {
+        const label = ["A", "B", "C"][i];
+        const sample = indexed.get(candidatePath);
+        if (!sample) {
+          return { label, path: candidatePath, status: "unavailable", warning: "Sample is missing from the library index. Use a path from search_samples." };
+        }
+        const { name, path: samplePath, category, source } = sample;
+        const candidate = { label, name, path: samplePath, category, source };
+        try {
+          const { attachment, dsp, isSilent } = prepareSampleAudition(samplePath, label);
+          if (isSilent) {
+            return { ...candidate, status: "silent", dsp, warning: "The opening excerpt is near-silent. Choose another candidate for this comparison." };
+          }
+          previews.push({ label, attachment });
+          return { ...candidate, status: "ready", dsp };
+        } catch (err) {
+          return { ...candidate, status: "unavailable", warning: err instanceof Error ? err.message : String(err) };
+        }
+      });
+
+      const question = typeof args.question === "string" && args.question.trim()
+        ? args.question.trim()
+        : "Which sample best fits the part based on attack, body, tone and tail?";
+      const cfg = ctx.config;
+      let listener: LLMProvider | undefined;
+      if (ctx.inlineAudioForAgent === undefined && previews.length >= 2) {
+        listener = ctx.providerOverride;
+        if (!listener && cfg?.provider && cfg.model && supportsNativeAudioModel(cfg.provider, cfg.model) &&
+          (cfg.apiKey || cfg.provider === "ollama" || cfg.provider === "custom")) {
+          listener = createProvider(cfg as CadenceConfig);
+        }
+      }
+      const audio = previews.length >= 2 && (ctx.inlineAudioForAgent || listener)
+        ? combineAuditionAudio(previews, { levelMatch: true })
+        : undefined;
+      const ranges = new Map(audio?.ranges.map((range) => [range.label, range]));
+      const timedCandidates = candidates.map((candidate) => ({ ...candidate, ...ranges.get(candidate.label) }));
+
+      let perceptualCritique: string | undefined;
+      let warning: string | undefined;
+      if (audio && listener) {
+        try {
+          const reply = await listener.complete({
+            messages: [{
+              role: "user",
+              content: `${question}\nCompare the labeled sample excerpts attached in order. Measurements are from the original excerpts before preview level matching.\n${JSON.stringify(timedCandidates)}`,
+              audioAttachments: [audio.attachment],
+            }],
+          });
+          perceptualCritique = reply.message.content?.trim() || undefined;
+        } catch {
+          warning = "The configured audio listener failed. The sample measurements are available for comparison.";
+        }
+      }
+      if (previews.length < 2) warning = "Fewer than two audible samples. Replace unavailable or silent candidates and try again.";
+      const audioDelivered = Boolean(audio && (ctx.inlineAudioForAgent || perceptualCritique));
+
+      return {
+        question,
+        candidates: audioDelivered ? timedCandidates : candidates,
+        audioDelivered,
+        comparisonBasis: audioDelivered ? "audio" : previews.length >= 2 ? "dsp" : "unavailable",
+        ...(warning ? { warning } : {}),
+        ...(perceptualCritique ? { listenerModel: listener?.model, perceptualCritique } : {}),
+        ...(audio && ctx.inlineAudioForAgent ? { __audioAttachment: audio.attachment } : {}),
       };
     },
   },
@@ -2070,6 +2347,79 @@ const TOOLS: McpToolSpec[] = [
     },
   },
   {
+    name: "list_browser_presets",
+    description: "Find exact loadable instrument, plugin, or drum preset names in Ableton Live's Browser via CadenceOSC. Use these names to audition alternatives on the same MIDI phrase.",
+    readOnly: true,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Short sound or instrument search, such as 'electric piano'." },
+        category: { type: "string", enum: [...BROWSER_PRESET_CATEGORIES] },
+        limit: { type: "integer", minimum: 1, maximum: 30 },
+      },
+    },
+    execute: async (args, { osc }) => {
+      if (!osc?.isEnabled()) throw new Error("Browser presets require CadenceOSC connected to Ableton Live.");
+      const category = typeof args.category === "string" ? args.category : "instruments";
+      const query = typeof args.query === "string" ? args.query.trim() : "";
+      const rawLimit = Number(args.limit ?? 12);
+      const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(30, Math.round(rawLimit))) : 12;
+      const names = await osc.listBrowserItems(category, query, limit);
+      return { category, presets: [...new Set(names.filter(Boolean))] };
+    },
+  },
+  {
+    name: "audition_instrument_candidates",
+    description: "Audition 2–3 real instruments, Browser presets, or sampled Drum Rack kits on the same existing MIDI phrase. Also compares octave registers of the same sound. Returns level-matched, labeled A/B/C audio and actual matches. Requires connected CadenceOSC, a native audio tap on macOS or Windows, and stopped Ableton transport. Commit the winner separately.",
+    readOnly: false,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      required: ["track_id", "candidates"],
+      properties: {
+        track_id: { type: "string", description: "Source MIDI track containing the phrase to audition." },
+        clip_id: { type: "string", description: "Arrangement or Session View MIDI clip handle. Defaults to the first playable clip." },
+        bars: { type: "number", exclusiveMinimum: 0, maximum: 4, description: "Bars from the clip start. Defaults to 2, with at most 4.6 seconds of MIDI per candidate." },
+        candidates: {
+          type: "array", minItems: 2, maxItems: 3,
+          items: {
+            type: "object",
+            required: ["name"],
+            properties: {
+              name: { type: "string", description: "Native device name, exact Browser name from list_browser_presets, or exact kit name/slug from list_drum_kits." },
+              category: { type: "string", enum: [...INSTRUMENT_CATEGORIES], description: "Use 'native' for a native device and 'drum_kit' for an indexed sampled kit. If omitted, tries a native instrument, then the Live Instruments Browser." },
+              octave_shift: { type: "integer", minimum: -2, maximum: 2, description: "Whole octaves above or below the source pitches. Defaults to 0. Keep drum pad pitches at 0." },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    execute: async (args, ctx) => {
+      const track = resolveAnyTrack(ctx.host, args.track_id);
+      if (!track) throw new Error(`Track "${args.track_id}" not found`);
+      const { comparison, ...results } = await auditionInstrumentCandidates({
+        host: ctx.host,
+        osc: ctx.osc,
+        storageDir: ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir),
+        track,
+        clipId: typeof args.clip_id === "string" ? args.clip_id : undefined,
+        bars: args.bars === undefined ? undefined : Number(args.bars),
+        candidates: args.candidates,
+        bridgeAdminToken: ctx.config?.bridgeAdminToken,
+        signal: ctx.signal,
+        _captureOverride: ctx._instrumentCaptureOverride,
+      });
+      return {
+        ...results,
+        ...(comparison ? { comparisonRanges: comparison.ranges } : {}),
+        ...(ctx.inlineAudioForAgent && comparison ? { __audioAttachment: comparison.attachment } : {}),
+      };
+    },
+  },
+  {
     name: "list_installed_plugins",
     description: "List installed 3rd-party VST3 and Audio Unit (AU) plugins from the local library index (and live CadenceOSC browser if connected).",
     readOnly: true,
@@ -2114,12 +2464,14 @@ const TOOLS: McpToolSpec[] = [
     name: "load_plugin_or_preset",
     description: "Load a 3rd-party VST3/AU plugin, Ableton .adg/.adv preset, or native Live device onto a track (uses CadenceOSC Live Browser when enabled, or native insertDevice fallback).",
     readOnly: false,
+    compactInclude: true,
     inputSchema: {
       type: "object",
       required: ["track_id", "query"],
       properties: {
         track_id: { type: "string" },
         query: { type: "string" },
+        exact: { type: "boolean", description: "Use exact CadenceOSC Browser matching when committing an auditioned preset. Requires an updated CadenceOSC sidecar." },
         category: {
           type: "string",
           enum: ["all", "plugins", "drums", "instruments", "audio_effects", "midi_effects", "samples", "user_library", "packs"],
@@ -2136,6 +2488,15 @@ const TOOLS: McpToolSpec[] = [
       const isMaster = track.handleId === ctx.host.song.mainTrack.handleId;
       const oscTrackIdx = isMaster ? -1 : regularIdx;
       const category = typeof args.category === "string" ? args.category : "all";
+      if (args.exact === true) {
+        if (!ctx.osc?.isEnabled() || (regularIdx < 0 && !isMaster)) {
+          throw new Error("Exact preset loading requires CadenceOSC and a regular track or Master.");
+        }
+        const res = await ctx.osc.loadBrowserItem(oscTrackIdx, query, category, 2500, { trackName: track.name })
+          .catch((err) => { throw new Error(`Exact Browser loading failed. Update CadenceOSC and check its connection. ${(err as Error).message}`); });
+        if (!res.ok) throw new Error(`Exact Browser preset "${query}" could not be loaded on "${track.name}".`);
+        return { loadedVia: "CadenceOSC", loadedName: res.loadedName, trackName: track.name };
+      }
       let oscConnected = false;
       if (ctx.osc?.isEnabled() && (regularIdx >= 0 || isMaster)) {
         try {

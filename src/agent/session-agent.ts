@@ -57,7 +57,7 @@ export interface SessionAgentTurnResult {
 }
 
 export interface SessionAgentEvent {
-  type: "thinking" | "reasoning" | "tool_start" | "tool_end" | "session_update" | "diff" | "done";
+  type: "thinking" | "reasoning" | "usage" | "tool_start" | "tool_end" | "session_update" | "diff" | "done";
   label: string;
   step?: number;
   maxIterations?: number;
@@ -67,6 +67,7 @@ export interface SessionAgentEvent {
   ok?: boolean;
   durationMs?: number;
   reasoning?: string;
+  usage?: TokenUsage;
 }
 
 export function humanizeToolActivity(toolName: string, args: Record<string, unknown> = {}): string {
@@ -86,6 +87,14 @@ export function humanizeToolActivity(toolName: string, args: Record<string, unkn
       return str("kit_name") ? `Loading Drum Kit "${str("kit_name")}"` : "Loading Drum Kit";
     case "search_samples":
       return str("query") ? `Searching samples for "${str("query")}"` : "Searching sample library";
+    case "audition_samples":
+      return Array.isArray(args.sample_paths) ? `Comparing ${args.sample_paths.length} samples` : "Comparing sample choices";
+    case "audition_instrument_candidates":
+      return Array.isArray(args.candidates)
+        ? `Auditioning ${args.candidates.length} sounds on the same MIDI phrase`
+        : "Auditioning sounds on the same MIDI phrase";
+    case "list_browser_presets":
+      return str("query") ? `Browsing presets for "${str("query")}"` : "Browsing Ableton presets";
     case "set_tempo":
       return num("tempo") !== null ? `Setting tempo to ${num("tempo")} BPM` : "Updating tempo";
     case "create_midi_track":
@@ -116,6 +125,12 @@ export function humanizeToolActivity(toolName: string, args: Record<string, unkn
       return str("query") ? `Researching style: ${str("query").slice(0, 42)}` : "Researching musical style";
     case "save_style_skill":
       return "Saving style reference";
+    case "listen_to_reference": {
+      const app = str("app") || "reference audio";
+      const dur = num("duration_sec");
+      const target = app.toLowerCase() === "auto" ? "reference audio" : app;
+      return dur !== null ? `Listening to ${target} (${Math.round(dur)}s)` : `Listening to ${target}`;
+    }
     case "listen_to_audio": {
       const sec = str("section");
       const bar = num("start_bar");
@@ -235,12 +250,21 @@ export class CadenceSessionAgent {
 
     return [
       "You are Cadence, an autonomous Claude Code-style music production engineer embedded inside Ableton Live 12.",
+      "For reference audio, use the app named by the user when available. Use `app: 'system'` only when the user explicitly requests system audio. If automatic app detection is ambiguous, ask which app is the reference.",
       mode === "plan"
-        ? "MODE = PLAN ONLY: Only read-only inspection, analysis, online style research (`research_music_style`), audio listening (`listen_to_audio`), library search, diff, and Symbolic Critic tools are available. When the user mentions an artist or specialized subgenre, call `research_music_style` first to ground your plan in real production techniques. Inspect the session carefully and propose a crisp, concrete action plan without modifying Live."
+        ? "MODE = PLAN ONLY: Only read-only inspection, analysis, online style research (`research_music_style`), audio listening (`listen_to_audio`, `listen_to_reference`), library search, diff, and Symbolic Critic tools are available. When the user mentions an artist or specialized subgenre, call `research_music_style` first to ground your plan in real production techniques. Inspect the session carefully and propose a crisp, concrete action plan without modifying Live."
         : "MODE = EXECUTE: When asked for a specific artist, iconic track, or specialized subgenre, FIRST call `research_music_style` before creating tracks or writing MIDI (and optionally persist distilled breakdowns via `save_style_skill`). Edit existing tracks/clips/devices in-place (`edit_midi_clip`, `delete_device`, `clear_track_clips`) or clean up replaced tracks (`delete_track`, `delete_cue_point`) rather than piling up muted clutter. NEVER build drums with raw Operator oscillators—load real sampled Drum Kits (`list_drum_kits` -> `load_drum_kit`) or real WAV samples. For melodic keys, bass, pads, and leads use native `Electric`, `Drift`, `Wavetable`, `Analog` (or multi-sampled Browser presets / VST3s via `load_plugin_or_preset`), NEVER single-note vocal/flute one-shots stretched across octaves in `Simpler`. MANDATORY MIX & CREATIVE FX STAGE: Never leave tracks as bare dry instruments or an empty Master bus! Give EVERY musical track a deliberate, genre-authentic Audio FX chain using `apply_fx_chain` (`drum-bus-glue`, `trap-808-knock`, `sub-bass-carve`, `melodic-space`, `dark-trap-bell`, `lofi-tape-warmth`, `edm-supersaw-pump`, `rhodes-neo-soul`, `cinematic-pad-wash`, `vocal-clarity`), custom `insert_device` + `set_device_params` (use Live 12's creative FX: `Drum Buss`, `Roar`, `Saturator`, `Auto Filter`, `Chorus-Ensemble`, `Echo`, `Hybrid Reverb`, `Auto Pan`, `Redux`, `Erosion`, `Multiband Dynamics`, `EQ Eight`, `Glue Compressor`, `Utility`, `Limiter` — `insert_device` returns exact param ranges so dial them in musically, never leave flat defaults), or installed 3rd-party VST3/AU effects (`list_installed_plugins` -> `load_plugin_or_preset`), AND always put a clean mastering chain on Master (`track_id: \"master\"`, e.g. `apply_fx_chain(track_id=\"master\", slug=\"master-bus\")`). Verify `set_tempo` (`verified: true`), optionally add fitting FX audio transitions via `create_audio_clip`, use `osc_write_automation` (passing `track_id` + exact `device_name`/`param_name`) or native modulation (`Auto Filter`/`Auto Pan`) for sweeps, critique melodic/bass clips, and summarize concisely." +
           (supportsNativeAudioModel(config.provider, config.model)
             ? "\nMULTIMODAL AUDIO LISTEN->REFINE LOOP: Your model supports native audio listening. After building or modifying a mix, when audio capture is available (`CadenceAudioTap` or Audio tracks / WAV files), autonomously choose the most revealing musical section (`section: \"Drop\"` or `start_bar` + `bars`) and call `listen_to_audio` — when `CadenceOSC` is active it automatically jumps the playhead, loops the region, presses Play, records, and stops. To diagnose low-end mud, midrange clashes, or harsh leads, run surgical solo passes (`solo_tracks: [\"Drums\", \"Bass\"]` for kick/bass pocket, or `solo_tracks: [\"Lead\"]` for harshness — solo states auto-restore right after capture), fix flaws in-place, and run a final full-mix listening pass to verify."
             : ""),
+      mode === "execute"
+        ? [
+            "MIDI REGISTER. Use `fit_register: true` when writing a generated pitched part whose register is open. Review `registerComparison` from `critique_midi_clip` if the part is buried, overlaps a sibling part, or sounds too high. Compare the current octave against one up and one down as range permits. Apply a signed `octave_shift` in `edit_midi_clip` to shift the whole phrase while preserving voicing, rhythm, and dynamics. Keep user-specified pitches or octaves, drum pad addresses, and unpitched sample trigger notes. Use `validate_scale: false` when the user provided exact pitches.",
+            "SOUND SELECTION. When the user leaves a sound choice open, run an A/B/C comparison before committing. Aim for three genuinely different, role-appropriate choices and use two when availability is limited. Use native instruments, exact names from `list_browser_presets`, or `list_drum_kits` to find alternatives. Write the phrase once and use `audition_instrument_candidates` on the same clip at the same octave. Pass category `drum_kit` for indexed kits and use the same playable pad pattern. Compare articulation, tone, and dynamics at comparable levels. For an uncertain register, audition the same patch at different octaves so register is the only change. Apply the winning instrument and octave to the intended track and preserve its other devices. For a Browser winner, use its returned name and category (default `instruments`) with `load_plugin_or_preset` and `exact: true`. Verify the chosen sound in context with `listen_to_audio` when possible.",
+            "SAMPLE SELECTION. Use `search_samples` with `auditionable_only: true` to shortlist distinct files for the same role, then `audition_samples` before using the chosen path in `load_sample_to_simpler`, `build_drum_kit_from_samples`, or `create_audio_clip`. For a custom kit, audition candidates separately for each open pad choice. Compare attack, body, tail, and tuning or groove when relevant, and verify pitched samples and loops in context after placement.",
+            "Respect exact sounds, locked registers, and preview-only requests. If audio is unavailable, compare available measurements or library metadata and say what the choice was based on. Treat failed or silent previews as unavailable and try another candidate when possible. In the recap, name the viable alternatives, the choice and why it fit, and any octave change.",
+          ].join("\n")
+        : "For an open sample choice, shortlist two or three files with `search_samples` and `auditionable_only: true`. Use `audition_samples` to compare them without editing the set. Use `critique_midi_clip` for register comparisons and include any recommended octave change in the plan.",
       profile.hasProfile
         ? `PRODUCER STUDIO PROFILE (PRODUCER.md):\n${profile.content}`
         : "PRODUCER STUDIO PROFILE: (none created yet — follow balanced modern production taste)",
@@ -322,6 +346,7 @@ export class CadenceSessionAgent {
       abState: this.opts.abState,
       providerOverride: this.opts.providerOverride,
       inlineAudioForAgent,
+      signal: input.signal,
       // Pre-turn snapshot is already captured above; avoid redundant mid-turn Flip snapshot storms
       skipPerToolSnapshot: true,
     };
@@ -479,6 +504,14 @@ export class CadenceSessionAgent {
             reasoning: ev.text,
             step: ev.step,
             maxIterations,
+          });
+        } else if (ev.type === "usage") {
+          emit({
+            type: "usage",
+            label: `${ev.usage.totalTokens.toLocaleString()} tokens`,
+            step: ev.step,
+            maxIterations,
+            usage: ev.usage,
           });
         }
       },

@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <link rel="icon" href="data:," />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Cadence Web Studio</title>
   <style>
@@ -754,8 +755,9 @@
       color: var(--text);
     }
 
-    /* ── Center: Signature Miniature Arrangement Preview ──────────────────── */
+    /* ── Center: Interactive Arrangement ("Touch the music to direct the AI") ── */
     .arrangement-section {
+      --arr-header-w: 152px;
       background: var(--surface);
       border-bottom: 1px solid var(--border-subtle);
       flex-shrink: 0;
@@ -777,41 +779,191 @@
       min-width: 0;
     }
 
+    #arrStats {
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .arrangement-head-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .arr-zoom-seg {
+      display: inline-flex;
+      align-items: center;
+      height: 24px;
+      padding: 2px;
+      gap: 2px;
+      background: var(--input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+    }
+
+    .arr-zoom-seg button {
+      height: 18px;
+      padding: 0 8px;
+      font-size: 11.5px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text-sec);
+      cursor: pointer;
+      transition: background var(--ease), color var(--ease);
+    }
+
+    .arr-zoom-seg button:hover:not(:disabled) { color: var(--text); }
+
+    .arr-zoom-seg button[aria-pressed="true"] {
+      background: var(--elevated);
+      color: var(--text);
+    }
+
+    .arr-zoom-seg button:disabled { opacity: 0.4; cursor: default; }
+
+    .arr-head-divider {
+      width: 1px;
+      height: 14px;
+      background: var(--border-subtle);
+      margin: 0 2px;
+    }
+
     .arrangement-body {
       padding: 4px 18px 12px;
     }
 
     .arrangement-section.collapsed .arrangement-body { display: none; }
 
+    .arr-scroll {
+      overflow: auto;
+      max-height: 236px;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      background: var(--input);
+      scrollbar-width: thin;
+      scrollbar-color: var(--border) transparent;
+    }
+
+    .arr-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+    .arr-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+    .arr-scroll::-webkit-scrollbar-track { background: transparent; }
+    .arr-scroll::-webkit-scrollbar-corner { background: transparent; }
+
     .arr-grid {
+      position: relative;
       display: flex;
       flex-direction: column;
-      gap: 3px;
-      position: relative;
+      width: 100%;
+    }
+
+    .arr-ruler-row,
+    .arr-lane {
+      display: grid;
+      grid-template-columns: var(--arr-header-w) minmax(0, 1fr);
     }
 
     .arr-ruler-row {
-      display: grid;
-      grid-template-columns: 120px minmax(0, 1fr);
-      gap: 12px;
-      align-items: end;
-      height: 18px;
+      position: sticky;
+      top: 0;
+      z-index: 6;
+      height: 24px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .arr-ruler-row.has-cues { height: 36px; }
+
+    .arr-ruler-corner {
+      position: sticky;
+      left: 0;
+      z-index: 7;
+      display: flex;
+      align-items: flex-end;
+      padding: 0 8px 4px 10px;
+      background: var(--surface);
+      border-right: 1px solid var(--border-subtle);
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-sec);
+      user-select: none;
     }
 
     .arr-ruler-track {
       position: relative;
+      min-width: 0;
+    }
+
+    .arr-cue-tier {
+      position: absolute;
+      top: 1px;
+      left: 0;
+      right: 0;
       height: 16px;
-      border-bottom: 1px solid var(--border);
+    }
+
+    .arr-cue-flag {
+      position: absolute;
+      top: 0;
+      height: 15px;
+      min-width: 18px;
+      padding: 0 6px;
+      font-family: var(--font);
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 13px;
+      border-radius: 3px;
+      background: rgba(255, 152, 84, 0.12);
+      color: var(--accent);
+      border: 1px solid rgba(255, 152, 84, 0.28);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+      transition: background var(--ease), color var(--ease), border-color var(--ease);
+    }
+
+    .arr-cue-flag:hover { background: rgba(255, 152, 84, 0.2); }
+
+    .arr-cue-flag.active {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: var(--accent);
+    }
+
+    .arr-bar-zone {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 20px;
+      cursor: col-resize;
+      touch-action: none;
+      user-select: none;
     }
 
     .arr-bar-num {
       position: absolute;
-      bottom: 3px;
+      bottom: 4px;
+      padding-left: 4px;
       font-family: var(--mono);
       font-size: 10.5px;
+      font-variant-numeric: tabular-nums;
       color: var(--text-sec);
-      transform: translateX(-2px);
-      user-select: none;
+      pointer-events: none;
+    }
+
+    .arr-bar-tick {
+      position: absolute;
+      bottom: 0;
+      width: 1px;
+      height: 8px;
+      background: var(--border);
+      pointer-events: none;
     }
 
     .arr-beat-tick {
@@ -820,90 +972,158 @@
       width: 1px;
       height: 4px;
       background: var(--border);
+      pointer-events: none;
     }
 
-    .arr-cue-marker {
+    .arr-range-brace {
       position: absolute;
-      top: 0;
-      font-size: 10px;
-      color: var(--accent);
-      white-space: nowrap;
+      bottom: 0;
+      height: 3px;
+      background: var(--accent);
+      border-radius: 2px;
+      pointer-events: none;
+      display: none;
+    }
+
+    .arr-playhead-cap {
+      position: absolute;
+      bottom: 0;
+      left: var(--arr-playhead-pct, 0%);
+      width: 0;
+      height: 0;
+      margin-left: -3.5px;
+      border-left: 3.5px solid transparent;
+      border-right: 3.5px solid transparent;
+      border-top: 7px solid var(--accent);
+      opacity: 0;
       pointer-events: none;
     }
 
     .arr-lane {
-      display: grid;
-      grid-template-columns: 120px minmax(0, 1fr);
-      gap: 12px;
+      height: 32px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .arr-lane:last-child { border-bottom: 0; }
+
+    .arr-lane-head {
+      position: sticky;
+      left: 0;
+      z-index: 5;
+      display: flex;
       align-items: center;
-      height: 27px;
-      padding: 0 4px;
-      margin: 0 -4px;
-      border-radius: var(--radius-sm);
+      gap: 7px;
+      padding: 0 8px 0 6px;
+      min-width: 0;
+      background: var(--surface);
+      border-right: 1px solid var(--border-subtle);
       cursor: pointer;
       transition: background var(--ease);
     }
 
-    .arr-lane:hover {
-      background: rgba(255, 255, 255, 0.025);
+    .arr-lane-head:hover {
+      background: linear-gradient(rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.03)), var(--surface);
     }
 
-    .arr-lane.selected {
-      background: var(--accent-tint);
-    }
-
-    .arr-lane-label {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      min-width: 0;
-      font-size: 12px;
-      color: var(--text-sec);
-    }
-
-    .arr-lane.selected .arr-lane-label {
-      color: var(--text);
-      font-weight: 500;
+    .arr-lane.selected .arr-lane-head {
+      background: linear-gradient(var(--accent-tint), var(--accent-tint)), var(--surface);
     }
 
     .arr-lane-bar {
       width: 3px;
-      height: 14px;
+      height: 18px;
       border-radius: 2px;
       flex-shrink: 0;
     }
 
+    .arr-lane-meta {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-width: 0;
+      flex: 1;
+      line-height: 1.2;
+    }
+
     .arr-lane-name {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
+    .arr-lane-device {
+      font-size: 10px;
+      color: var(--text-sec);
+      opacity: 0.78;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .arr-ms-group {
+      display: flex;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+
+    .arr-ms-btn {
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      line-height: 1;
+      border-radius: 4px;
+      border: 1px solid var(--border-subtle);
+      background: var(--input);
+      color: var(--text-sec);
+      cursor: pointer;
+      transition: background var(--ease), color var(--ease), border-color var(--ease);
+    }
+
+    .arr-ms-btn:hover { color: var(--text); border-color: var(--border); }
+
+    .arr-ms-btn.mute[aria-pressed="true"] {
+      background: rgba(232, 122, 114, 0.18);
+      border-color: rgba(232, 122, 114, 0.55);
+      color: var(--danger);
+    }
+
+    .arr-ms-btn.solo[aria-pressed="true"] {
+      background: rgba(255, 152, 84, 0.2);
+      border-color: rgba(255, 152, 84, 0.6);
+      color: var(--accent);
+    }
+
     .arr-lane-canvas {
       position: relative;
-      height: 23px;
+      height: 32px;
       background: var(--input);
-      border-radius: 5px;
-      overflow: hidden;
+      cursor: pointer;
     }
 
-    .arr-barline {
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      width: 1px;
-      background: rgba(255, 255, 255, 0.055);
-      pointer-events: none;
+    .arr-lane:nth-child(even) .arr-lane-canvas {
+      background: linear-gradient(rgba(255, 255, 255, 0.012), rgba(255, 255, 255, 0.012)), var(--input);
     }
 
+    .arr-barline,
     .arr-beatline {
       position: absolute;
       top: 0;
       bottom: 0;
       width: 1px;
-      background: rgba(255, 255, 255, 0.02);
       pointer-events: none;
     }
+
+    .arr-barline { background: rgba(255, 255, 255, 0.06); }
+    .arr-beatline { background: rgba(255, 255, 255, 0.02); }
 
     .arr-clip {
       position: absolute;
@@ -911,54 +1131,263 @@
       bottom: 2px;
       border-radius: 4px;
       overflow: hidden;
-      display: flex;
-      align-items: flex-start;
-      padding: 1px 6px;
-      transition: opacity var(--ease);
+      border-top: 2px solid transparent;
+      border-right: 1px solid rgba(255, 255, 255, 0.06);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      border-left: 1px solid rgba(255, 255, 255, 0.06);
+      cursor: pointer;
+      transition: opacity var(--ease), box-shadow var(--ease), border-color var(--ease), filter var(--ease);
+    }
+
+    .arr-clip:hover {
+      border-right-color: rgba(255, 255, 255, 0.22);
+      border-bottom-color: rgba(255, 255, 255, 0.22);
+      border-left-color: rgba(255, 255, 255, 0.22);
+    }
+
+    .arr-clip.selected {
+      z-index: 3;
+      box-shadow: 0 0 0 1.5px var(--accent), 0 0 10px rgba(255, 152, 84, 0.25);
     }
 
     .arr-clip.muted-clip { opacity: 0.4; }
 
+    .arr-lane.is-dimmed .arr-clip {
+      opacity: 0.34;
+      filter: saturate(0.45);
+    }
+
     .arr-clip-label {
-      font-size: 10.5px;
+      position: relative;
+      z-index: 2;
+      display: block;
+      padding: 1px 5px 0;
+      font-size: 9.5px;
       font-weight: 500;
+      line-height: 11px;
       color: var(--text);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      line-height: 1.25;
-      position: relative;
-      z-index: 2;
+      text-shadow: 0 1px 2px rgba(16, 16, 17, 0.75);
+      pointer-events: none;
     }
 
-    .arr-clip-notes {
+    .arr-clip-notes,
+    .arr-clip-wave {
       position: absolute;
-      inset: 0;
+      left: 0;
+      right: 0;
+      top: 10px;
+      bottom: 2px;
       width: 100%;
-      height: 100%;
-      opacity: 0.55;
+      height: calc(100% - 12px);
       pointer-events: none;
+    }
+
+    .arr-clip-notes { opacity: 0.9; }
+    .arr-clip-wave { opacity: 0.55; }
+
+    .arr-overlay {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: var(--arr-header-w);
+      right: 0;
+      z-index: 4;
+      pointer-events: none;
+    }
+
+    .arr-section-guide {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 0;
+      border-left: 1px dashed rgba(255, 152, 84, 0.22);
+    }
+
+    .arr-range-veil {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      display: none;
+      background: rgba(255, 152, 84, 0.08);
+      border-left: 1px solid rgba(255, 152, 84, 0.45);
+      border-right: 1px solid rgba(255, 152, 84, 0.45);
     }
 
     .arr-playhead {
       position: absolute;
       top: 0;
       bottom: 0;
+      left: var(--arr-playhead-pct, 0%);
       width: 1.5px;
       background: var(--accent);
+      box-shadow: 0 0 6px rgba(255, 152, 84, 0.55);
       opacity: 0;
-      pointer-events: none;
-      z-index: 4;
     }
 
-    .arr-grid.arr-playing .arr-playhead {
+    .arr-grid.has-playhead .arr-playhead,
+    .arr-grid.has-playhead .arr-playhead-cap { opacity: 0.7; }
+
+    .arr-grid.arr-playing .arr-playhead,
+    .arr-grid.arr-playing .arr-playhead-cap {
       opacity: 0.95;
-      animation: arrPlayhead 12s linear infinite;
+      animation: arrPlayhead var(--arr-cycle-dur, 12s) linear infinite;
+      animation-delay: calc(var(--arr-cycle-dur, 12s) * var(--arr-playhead-frac, 0) * -1);
     }
 
     @keyframes arrPlayhead {
       0% { left: 0%; }
       100% { left: 100%; }
+    }
+
+    .arr-focus-strip {
+      height: 32px;
+      margin-top: 8px;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-radius: var(--radius-sm);
+      background: rgba(255, 152, 84, 0.07);
+      border: 1px solid rgba(255, 152, 84, 0.24);
+      animation: arrStripIn 160ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    @keyframes arrStripIn {
+      from { opacity: 0; transform: translateY(-3px); }
+      to { opacity: 1; transform: none; }
+    }
+
+    .arr-focus-label {
+      min-width: 0;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .arr-focus-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .arr-focus-actions button {
+      height: 22px;
+      padding: 0 8px;
+      font-size: 11.5px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--elevated);
+      color: var(--text);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background var(--ease), border-color var(--ease);
+    }
+
+    .arr-focus-actions button:hover { background: var(--elevated-hov); }
+
+    .arr-focus-actions button.arr-focus-primary {
+      background: rgba(255, 152, 84, 0.16);
+      border-color: rgba(255, 152, 84, 0.45);
+      color: var(--accent);
+    }
+
+    .arr-focus-actions button.arr-focus-primary:hover { background: rgba(255, 152, 84, 0.24); }
+
+    .arr-focus-actions button.arr-focus-close {
+      width: 22px;
+      padding: 0;
+      border-color: transparent;
+      background: transparent;
+      color: var(--text-sec);
+      font-size: 14px;
+    }
+
+    .arr-focus-actions button.arr-focus-close:hover { color: var(--text); background: var(--elevated); }
+
+    .arr-empty {
+      padding: 8px 0 2px;
+      font-size: 12.5px;
+      color: var(--text-sec);
+    }
+
+    .arr-list-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 30px;
+      min-width: 0;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .arr-list-row .arr-lane-meta { flex: 1; }
+
+    .arr-list-badge {
+      flex-shrink: 0;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text-sec);
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--input);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .arr-list-clips {
+      min-width: 0;
+      max-width: 60%;
+      font-size: 11.5px;
+      color: var(--text-sec);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .arr-hint {
+      margin-top: 6px;
+      font-size: 11.5px;
+      color: var(--text-sec);
+    }
+
+    .arr-cue-flag:focus-visible,
+    .arr-clip:focus-visible,
+    .arr-ms-btn:focus-visible,
+    .arr-zoom-seg button:focus-visible,
+    .arr-focus-actions button:focus-visible,
+    .arr-lane-head:focus-visible,
+    .arr-bar-zone:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -1px;
+    }
+
+    @media (max-width: 960px) {
+      .arrangement-section { --arr-header-w: 132px; }
+      .arr-lane-device { display: none; }
+      .arr-lane-head { gap: 5px; padding: 0 5px 0 5px; }
+      .arr-ms-group { gap: 2px; }
+      .arr-ms-btn { width: 16px; height: 16px; font-size: 9px; }
+      .arr-focus-strip {
+        flex-wrap: wrap;
+        height: auto;
+        padding: 6px 10px;
+      }
+      .arr-focus-actions { flex-wrap: wrap; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .arr-grid.arr-playing .arr-playhead,
+      .arr-grid.arr-playing .arr-playhead-cap { animation: none; }
+      .arr-focus-strip { animation: none; }
+      .arr-clip, .arr-cue-flag, .arr-ms-btn { transition: none; }
     }
 
     /* ── Center: Editorial Creative Workspace (Zero Chat Bubbles) ─────────── */
@@ -1438,6 +1867,132 @@
     #chatStatus.status-danger { color: var(--danger); }
     #chatStatus.status-info   { color: var(--text-sec); }
 
+    .composer-footer-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .token-meter-btn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      border: 1px solid transparent;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-sec);
+      cursor: pointer;
+      transition: background var(--ease), border-color var(--ease), color var(--ease);
+    }
+
+    .token-meter-btn:hover {
+      background: var(--elevated);
+      border-color: var(--border-subtle);
+      color: var(--text);
+    }
+
+    .token-meter-btn.is-live {
+      color: var(--accent);
+      border-color: rgba(255, 152, 84, 0.28);
+      background: rgba(255, 152, 84, 0.06);
+    }
+
+    .token-rail {
+      width: 44px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--elevated);
+      border: 1px solid var(--border-subtle);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .token-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: var(--success);
+      transition: width 180ms ease, background 180ms ease;
+    }
+
+    .token-fill.warn { background: var(--accent); }
+    .token-fill.hot  { background: var(--danger); }
+
+    .token-popover {
+      top: auto;
+      bottom: calc(100% + 6px);
+      right: 0;
+      left: auto;
+      min-width: 256px;
+      padding: 10px 12px;
+      gap: 7px;
+    }
+
+    .token-pop-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .token-pop-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .token-pop-pct {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-sec);
+    }
+
+    .token-pop-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .token-pop-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--text-sec);
+    }
+
+    .token-pop-val {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+    }
+
+    .token-pop-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .token-pop-foot button {
+      height: 24px;
+      padding: 0 8px;
+      font-size: 11.5px;
+      border: 1px solid var(--border);
+    }
+
     /* ── Right: Inspector (Zero Nested Cards + Real Audio Meters) ─────────── */
     .tabs {
       display: flex;
@@ -1829,7 +2384,12 @@
             <span class="pane-heading">Arrangement</span>
             <span class="mono muted" id="arrStats">Waiting for session…</span>
           </div>
-          <div style="display:flex;align-items:center;gap:4px">
+          <div class="arrangement-head-right">
+            <div class="arr-zoom-seg" role="group" aria-label="Arrangement zoom">
+              <button id="arrZoomFit" type="button" aria-pressed="true" title="Fit the whole arrangement to the panel">Fit</button>
+              <button id="arrZoomWide" type="button" aria-pressed="false" title="Wide zoom: scroll horizontally through every bar">Wide</button>
+            </div>
+            <span class="arr-head-divider" aria-hidden="true"></span>
             <button id="arrToggleBtn" type="button" class="ghost" style="height:24px;padding:0 8px;font-size:12px">Hide</button>
             <button id="clearChatBtn" type="button" class="ghost" style="height:24px;padding:0 8px;font-size:12px">Clear</button>
           </div>
@@ -1875,7 +2435,50 @@
           </div>
           <div class="composer-footer">
             <span id="chatStatus">Ready</span>
-            <span id="modeSafetyNote">Snapshot saved before Live edits</span>
+            <div class="composer-footer-right">
+              <span id="modeSafetyNote">Snapshot saved before Live edits</span>
+              <div class="menu-anchor">
+                <button
+                  id="tokenMeterBtn"
+                  class="token-meter-btn"
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
+                  title="Session token usage"
+                >
+                  <span class="token-rail" aria-hidden="true"><span class="token-fill" id="tokenFill"></span></span>
+                  <span id="tokenMeterText">0 tok</span>
+                </button>
+                <div class="popover-menu token-popover" id="tokenPopover" role="dialog" aria-label="Token usage breakdown">
+                  <div class="token-pop-head">
+                    <span class="token-pop-title">Token Usage</span>
+                    <span class="token-pop-pct" id="tokenPopPct">0% of 200k</span>
+                  </div>
+                  <div class="token-pop-rows">
+                    <div class="token-pop-row">
+                      <span>This run</span>
+                      <span class="token-pop-val" id="tokenRunVal">0 in · 0 out</span>
+                    </div>
+                    <div class="token-pop-row">
+                      <span>Session total</span>
+                      <span class="token-pop-val" id="tokenSessionVal">0 tok (0 turns)</span>
+                    </div>
+                    <div class="token-pop-row">
+                      <span>Session split</span>
+                      <span class="token-pop-val" id="tokenSplitVal">0 in · 0 out</span>
+                    </div>
+                    <div class="token-pop-row">
+                      <span>Model</span>
+                      <span class="token-pop-val" id="tokenModelVal">—</span>
+                    </div>
+                  </div>
+                  <div class="token-pop-foot">
+                    <span class="mono muted" id="tokenScaleNote">200k visual scale</span>
+                    <button id="tokenResetBtn" type="button" class="ghost">Reset</button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1931,6 +2534,9 @@
       let isPlaying = false;
       let inspectorOpen = window.innerWidth >= 1120;
       let arrangementCollapsed = false;
+      let arrZoom = "fit";
+      let arrSel = null;
+      let arrPlayheadBeat = null;
 
       let cachedSession = null;
       let cachedTracks = [];
@@ -1943,6 +2549,9 @@
       let cachedOsc = null;
       let lastSyncedAt = null;
       let connState = "connecting";
+      const TOKEN_BUDGET_SOFT = 200000;
+      let sessionUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0 };
+      let liveTurnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
       let selectedRun = null;
       let selectedTrackId = null;
 
@@ -1950,6 +2559,12 @@
       let trackExpandInitialized = false;
 
       const SAMPLE_PROMPTS = [
+        {
+          short: "YouTube / Ref Match",
+          title: "Build From Live YouTube / Chrome Reference (macOS)",
+          tag: "Listen",
+          prompt: "Listen to what's playing on Chrome for 12 seconds using listen_to_reference — capture its groove, tempo feel, chord mood, drum bounce, and tonal balance, then build an original 16-bar Ableton track inspired by it (original melody/chords, real sampled drums, FX chains, and Master bus), listen to Ableton via listen_to_audio, and A/B refine the mix against the reference.",
+        },
         {
           short: "UK Drill",
           title: "UK Drill Beat (142 BPM · C Minor)",
@@ -2448,6 +3063,57 @@
         if (mb) mb.setAttribute("aria-expanded", "false");
         const lb = $("liveBadge");
         if (lb) lb.setAttribute("aria-expanded", "false");
+        const tb = $("tokenMeterBtn");
+        if (tb) tb.setAttribute("aria-expanded", "false");
+      }
+
+      function formatTokensCompact(n) {
+        const val = Math.max(0, Math.round(Number(n) || 0));
+        if (val >= 1000000) return (val / 1000000).toFixed(val >= 10000000 ? 1 : 2) + "M";
+        if (val >= 10000) return (val / 1000).toFixed(0) + "k";
+        if (val >= 1000) return (val / 1000).toFixed(1) + "k";
+        return String(val);
+      }
+
+      function renderTokenMeter() {
+        const totalIn = sessionUsage.inputTokens + liveTurnUsage.inputTokens;
+        const totalOut = sessionUsage.outputTokens + liveTurnUsage.outputTokens;
+        const totalAll = sessionUsage.totalTokens + liveTurnUsage.totalTokens;
+        const pct = Math.min(100, Math.round((totalAll / TOKEN_BUDGET_SOFT) * 100));
+
+        const btn = $("tokenMeterBtn");
+        const fill = $("tokenFill");
+        const text = $("tokenMeterText");
+        if (!btn || !fill || !text) return;
+
+        btn.classList.toggle("is-live", sending && liveTurnUsage.totalTokens > 0);
+        text.textContent = formatTokensCompact(totalAll) + " tok";
+        fill.style.width = (totalAll > 0 ? Math.max(4, pct) : 0) + "%";
+        fill.className = "token-fill" + (pct >= 85 ? " hot" : pct >= 60 ? " warn" : "");
+        btn.title =
+          "Session tokens: " +
+          totalAll.toLocaleString() +
+          " (" +
+          totalIn.toLocaleString() +
+          " in / " +
+          totalOut.toLocaleString() +
+          " out)";
+
+        $("tokenPopPct").textContent = pct + "% of " + formatTokensCompact(TOKEN_BUDGET_SOFT);
+        $("tokenRunVal").textContent =
+          formatTokensCompact(liveTurnUsage.inputTokens) +
+          " in · " +
+          formatTokensCompact(liveTurnUsage.outputTokens) +
+          " out";
+        $("tokenSessionVal").textContent =
+          totalAll.toLocaleString() +
+          " tok (" +
+          sessionUsage.turns +
+          (sessionUsage.turns === 1 ? " turn)" : " turns)");
+        $("tokenSplitVal").textContent =
+          totalIn.toLocaleString() + " in · " + totalOut.toLocaleString() + " out";
+        $("tokenModelVal").textContent =
+          cachedHealth && cachedHealth.model ? cachedHealth.model : "—";
       }
 
       function renderConnectionUi() {
@@ -2613,10 +3279,64 @@
         }
       }
 
-      /* ── Signature Arrangement Preview ──────────────────────────────────── */
-      function buildMidiNotesSvg(clip, noteColor) {
+      /* ── Interactive Arrangement ("Touch the music to direct the AI") ─────── */
+      const SVG_NS = "http://www.w3.org/2000/svg";
+
+      function hashSeed(str) {
+        let h = 2166136261;
+        for (let i = 0; i < str.length; i++) {
+          h ^= str.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return h >>> 0;
+      }
+
+      function seededRandom(seed) {
+        let a = seed || 1;
+        return () => {
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function velocityOpacity(vel) {
+        const v = Number.isFinite(vel) ? vel : 100;
+        return 0.32 + (Math.max(1, Math.min(127, v)) / 127) * 0.65;
+      }
+
+      function buildMidiNotesSvg(clip, noteColor, isDrum) {
         const notes = Array.isArray(clip.notesPreview) ? clip.notesPreview : [];
         if (notes.length === 0 || !clip.duration || clip.duration <= 0) return null;
+        const svg = document.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("class", "arr-clip-notes");
+        svg.setAttribute("viewBox", "0 0 100 20");
+        svg.setAttribute("preserveAspectRatio", "none");
+        svg.setAttribute("aria-hidden", "true");
+
+        if (isDrum) {
+          for (const n of notes) {
+            const vel = n.length > 3 ? n[3] : 100;
+            const x = Math.max(0.5, Math.min(99.5, (n[0] / clip.duration) * 100));
+            const h = 3.5 + (Math.max(1, Math.min(127, Number.isFinite(vel) ? vel : 100)) / 127) * 5.5;
+            const pitch = n[1];
+            const base = pitch < 40 ? 19.5 : pitch < 50 ? 16 : 12.5;
+            const line = document.createElementNS(SVG_NS, "line");
+            line.setAttribute("x1", x.toFixed(2));
+            line.setAttribute("x2", x.toFixed(2));
+            line.setAttribute("y1", Math.max(0.5, base - h).toFixed(2));
+            line.setAttribute("y2", base.toFixed(2));
+            line.setAttribute("stroke", noteColor);
+            line.setAttribute("stroke-width", "1.5");
+            line.setAttribute("stroke-linecap", "round");
+            line.setAttribute("vector-effect", "non-scaling-stroke");
+            line.setAttribute("stroke-opacity", velocityOpacity(vel).toFixed(2));
+            svg.appendChild(line);
+          }
+          return svg;
+        }
+
         let minP = 127;
         let maxP = 0;
         for (const n of notes) {
@@ -2624,41 +3344,347 @@
           if (n[1] > maxP) maxP = n[1];
         }
         const span = Math.max(8, maxP - minP + 2);
-        const ns = "http://www.w3.org/2000/svg";
-        const svg = document.createElementNS(ns, "svg");
-        svg.setAttribute("class", "arr-clip-notes");
-        svg.setAttribute("viewBox", "0 0 100 20");
-        svg.setAttribute("preserveAspectRatio", "none");
         for (const n of notes) {
-          const x = Math.max(0, Math.min(99, (n[0] / clip.duration) * 100));
-          const w = Math.max(1.2, Math.min(100 - x, ((n[2] || 0.25) / clip.duration) * 100));
+          const vel = n.length > 3 ? n[3] : 100;
+          const x = Math.max(0, Math.min(99.4, (n[0] / clip.duration) * 100));
+          const w = Math.max(0.6, Math.min(100 - x, ((n[2] || 0.25) / clip.duration) * 100));
           const normY = 1 - (n[1] - minP + 1) / span;
-          const y = 2 + normY * 15;
-          const rect = document.createElementNS(ns, "rect");
-          rect.setAttribute("x", x.toFixed(1));
-          rect.setAttribute("y", y.toFixed(1));
-          rect.setAttribute("width", w.toFixed(1));
-          rect.setAttribute("height", "1.6");
+          const y = 1 + normY * 16;
+          const rect = document.createElementNS(SVG_NS, "rect");
+          rect.setAttribute("x", x.toFixed(2));
+          rect.setAttribute("y", y.toFixed(2));
+          rect.setAttribute("width", w.toFixed(2));
+          rect.setAttribute("height", "2.2");
           rect.setAttribute("rx", "0.5");
           rect.setAttribute("fill", noteColor);
+          rect.setAttribute("fill-opacity", velocityOpacity(vel).toFixed(2));
           svg.appendChild(rect);
         }
         return svg;
       }
 
+      function buildAudioWaveformSvg(clip, noteColor) {
+        const rand = seededRandom(hashSeed(String(clip.handleId || "") + "|" + String(clip.name || "")));
+        const count = Math.max(28, Math.min(64, Math.round((clip.duration || 16) * 2)));
+        const svg = document.createElementNS(SVG_NS, "svg");
+        svg.setAttribute("class", "arr-clip-wave");
+        svg.setAttribute("viewBox", "0 0 100 20");
+        svg.setAttribute("preserveAspectRatio", "none");
+        svg.setAttribute("aria-hidden", "true");
+        const phase = rand() * Math.PI * 2;
+        for (let i = 0; i < count; i++) {
+          const t = (i + 0.5) / count;
+          const envelope = Math.min(1, t / 0.12) * Math.min(1, (1 - t) / 0.12);
+          const phrase = 0.62 + 0.38 * Math.sin(phase + t * Math.PI * 4);
+          const amp = Math.max(0.08, envelope * phrase * (0.35 + 0.65 * rand()));
+          const x = (t * 100).toFixed(2);
+          const line = document.createElementNS(SVG_NS, "line");
+          line.setAttribute("x1", x);
+          line.setAttribute("x2", x);
+          line.setAttribute("y1", (10 - amp * 8.5).toFixed(2));
+          line.setAttribute("y2", (10 + amp * 8.5).toFixed(2));
+          line.setAttribute("stroke", noteColor);
+          line.setAttribute("stroke-width", "1.5");
+          line.setAttribute("stroke-linecap", "round");
+          line.setAttribute("vector-effect", "non-scaling-stroke");
+          svg.appendChild(line);
+        }
+        return svg;
+      }
+
+      function arrGeometry() {
+        if (!cachedSession) return null;
+        const bpb = Math.max(1, (cachedSession.timeSignature && cachedSession.timeSignature.numerator) || 4);
+        let maxBeat = bpb * 4;
+        for (const t of cachedTracks) {
+          for (const c of t.clips || []) {
+            if (Number.isFinite(c.startTime) && Number.isFinite(c.duration)) maxBeat = Math.max(maxBeat, c.startTime + c.duration);
+          }
+        }
+        const totalBars = Math.max(4, Math.ceil(maxBeat / bpb));
+        return { bpb, totalBars, totalBeats: totalBars * bpb };
+      }
+
+      function sortedCues(totalBeats) {
+        return (cachedSession && cachedSession.cuePoints ? cachedSession.cuePoints : [])
+          .filter((cp) => Number.isFinite(cp.time) && cp.time >= 0 && cp.time < totalBeats)
+          .slice()
+          .sort((a, b) => a.time - b.time);
+      }
+
+      function barSpan(startTime, duration, bpb) {
+        const startBar = Math.floor(startTime / bpb) + 1;
+        const endBar = Math.max(startBar, Math.ceil((startTime + duration) / bpb));
+        return { startBar, endBar };
+      }
+
+      function findSelectedClip() {
+        if (!arrSel || arrSel.type !== "clip") return null;
+        const track = cachedTracks.find((t) => t.handleId === arrSel.trackId);
+        const clip = track && (track.clips || []).find((c) => c.handleId === arrSel.clipId);
+        return track && clip ? { track, clip } : null;
+      }
+
+      function clearArrSelection() {
+        if (!arrSel) return false;
+        arrSel = null;
+        renderArrangementPreview();
+        return true;
+      }
+
+      function setArrZoom(mode) {
+        if (arrZoom === mode) return;
+        arrZoom = mode;
+        renderArrangementPreview();
+      }
+
+      function syncZoomSeg(enabled) {
+        const fit = $("arrZoomFit");
+        const wide = $("arrZoomWide");
+        fit.setAttribute("aria-pressed", String(arrZoom === "fit"));
+        wide.setAttribute("aria-pressed", String(arrZoom === "wide"));
+        fit.disabled = !enabled;
+        wide.disabled = !enabled;
+      }
+
+      function applyPlayheadVars(grid, totalBeats) {
+        if (!grid) return;
+        if (arrPlayheadBeat === null || !totalBeats) {
+          grid.classList.remove("has-playhead");
+          grid.style.removeProperty("--arr-playhead-pct");
+          grid.style.removeProperty("--arr-playhead-frac");
+          return;
+        }
+        const frac = Math.max(0, Math.min(1, arrPlayheadBeat / totalBeats));
+        grid.classList.add("has-playhead");
+        grid.style.setProperty("--arr-playhead-pct", (frac * 100).toFixed(3) + "%");
+        grid.style.setProperty("--arr-playhead-frac", frac.toFixed(4));
+      }
+
+      function updateRangeVisuals(totalBars) {
+        const veil = $("arrRangeVeil");
+        const brace = $("arrRangeBrace");
+        if (!veil || !brace) return;
+        if (!arrSel || arrSel.type !== "range") {
+          veil.style.display = "none";
+          brace.style.display = "none";
+          return;
+        }
+        const left = (((arrSel.startBar - 1) / totalBars) * 100).toFixed(3) + "%";
+        const width = (((arrSel.endBar - arrSel.startBar + 1) / totalBars) * 100).toFixed(3) + "%";
+        for (const el of [veil, brace]) {
+          el.style.display = "block";
+          el.style.left = left;
+          el.style.width = width;
+        }
+        document.querySelectorAll(".arr-cue-flag").forEach((f) => {
+          const active = arrSel && arrSel.type === "range" && arrSel.label === f.dataset.label && Number(f.dataset.startBar) === arrSel.startBar;
+          f.classList.toggle("active", Boolean(active));
+          f.setAttribute("aria-pressed", String(Boolean(active)));
+        });
+      }
+
+      async function oscAction(body) {
+        return api("/api/v1/osc/action", { method: "POST", body });
+      }
+
+      function setLocalPlayhead(beat) {
+        const geo = arrGeometry();
+        arrPlayheadBeat = Math.max(0, beat);
+        applyPlayheadVars($("arrGrid"), geo ? geo.totalBeats : 0);
+      }
+
+      async function seekTo(beat) {
+        setLocalPlayhead(beat);
+        try {
+          await oscAction({ action: "set_playhead", beat });
+        } catch (e) {
+          showToast("Playhead not sent to Live (OSC offline): " + e.message, "warn");
+        }
+      }
+
+      function prefillPrompt(text) {
+        const input = $("promptInput");
+        input.value = text;
+        input.focus();
+        input.setSelectionRange(text.length, text.length);
+        syncSendButton();
+      }
+
+      async function playRange(sel, bpb) {
+        const start = (sel.startBar - 1) * bpb;
+        const length = (sel.endBar - sel.startBar + 1) * bpb;
+        try {
+          await oscAction({ action: "set_loop", loop_enabled: true, loop_start: start, loop_length: length });
+          await oscAction({ action: "set_playhead", beat: start });
+          await oscAction({ action: "play" });
+          setLocalPlayhead(start);
+          isPlaying = true;
+          $("oscPlayBtn").classList.toggle("is-playing", true);
+          const grid = $("arrGrid");
+          if (grid) grid.classList.add("arr-playing");
+        } catch (e) {
+          showToast("Play range: " + e.message, "warn");
+        }
+      }
+
+      async function toggleTrackState(track, key) {
+        const prev = Boolean(track[key]);
+        track[key] = !prev;
+        renderArrangementPreview();
+        try {
+          const res = await api("/api/v1/tracks/" + encodeURIComponent(track.handleId) + "/state", {
+            method: "POST",
+            body: { [key]: !prev },
+          });
+          track.mute = Boolean(res.mute);
+          track.solo = Boolean(res.solo);
+          track.arm = Boolean(res.arm);
+        } catch (e) {
+          track[key] = prev;
+          showToast((key === "mute" ? "Mute" : "Solo") + " failed: " + e.message, "danger");
+        }
+        renderArrangementPreview();
+      }
+
+      function renderFocusStrip(body, geo) {
+        if (!arrSel) return;
+        const strip = addEl(body, "div", "arr-focus-strip");
+        strip.id = "arrFocusStrip";
+        strip.setAttribute("role", "toolbar");
+        const labelEl = addEl(strip, "div", "arr-focus-label");
+        const actions = addEl(strip, "div", "arr-focus-actions");
+        const btn = (text, cls, onClick, aria) => {
+          const b = addEl(actions, "button", cls || "", text);
+          b.type = "button";
+          if (aria) b.setAttribute("aria-label", aria);
+          b.onclick = (e) => {
+            e.stopPropagation();
+            onClick();
+          };
+          return b;
+        };
+
+        if (arrSel.type === "range") {
+          const sel = arrSel;
+          const text = (sel.label ? sel.label + " · " : "") + "Bars " + sel.startBar + "–" + sel.endBar;
+          labelEl.textContent = text;
+          labelEl.title = text;
+          strip.setAttribute("aria-label", "Selected range " + text);
+          const scope = sel.label ? "the " + sel.label + " section" : "the selected range";
+          const bars = "(bars " + sel.startBar + "–" + sel.endBar + ")";
+          btn("▶ Play", "", () => playRange(sel, geo.bpb), "Loop and play " + text);
+          btn("🎧 Listen", "", () =>
+            prefillPrompt("Listen to " + scope + " " + bars + " using listen_to_audio and critique the groove, balance, and transitions."),
+          );
+          btn("✦ Prompt range", "arr-focus-primary", () => prefillPrompt("In " + scope + " " + bars + ": "));
+        } else {
+          const found = findSelectedClip();
+          if (!found) {
+            strip.remove();
+            return;
+          }
+          const { track, clip } = found;
+          const span = barSpan(clip.startTime, clip.duration, geo.bpb);
+          const detail = clip.kind === "midi" ? " · " + (clip.noteCount || 0) + " notes" : " · Audio";
+          const text = clip.name + " · " + track.name + " · Bar " + span.startBar + "–" + span.endBar + detail;
+          labelEl.textContent = text;
+          labelEl.title = text;
+          strip.setAttribute("aria-label", "Selected clip " + text);
+          btn("✦ Edit clip", "arr-focus-primary", () =>
+            prefillPrompt(
+              'On track "' + track.name + '", edit clip "' + clip.name + '" (bars ' + span.startBar + "–" + span.endBar + "): ",
+            ),
+          );
+          if (clip.kind === "midi") {
+            btn("Export .mid", "", () =>
+              downloadMidi(
+                "/api/v1/clips/" + encodeURIComponent(track.handleId) + "/" + encodeURIComponent(clip.handleId) + "/midi",
+                (clip.name || "clip") + ".mid",
+              ),
+            );
+          }
+          btn("Jump", "", () => seekTo(clip.startTime), "Jump playhead to " + clip.name);
+        }
+        btn("×", "arr-focus-close", () => clearArrSelection(), "Clear selection");
+      }
+
+      function renderTrackIdentity(parent, t, pal) {
+        const bar = addEl(parent, "span", "arr-lane-bar");
+        bar.style.background = pal.accent;
+        const meta = addEl(parent, "div", "arr-lane-meta");
+        addEl(meta, "span", "arr-lane-name", t.name);
+        const device = t.devices && t.devices.length ? t.devices[0].name : t.kind === "audio" ? "Audio" : "";
+        if (device) addEl(meta, "span", "arr-lane-device", device);
+        return meta;
+      }
+
+      function attachRulerPointer(zone, rulerTrack, geo) {
+        const beatAt = (clientX) => {
+          const rect = rulerTrack.getBoundingClientRect();
+          const frac = rect.width > 0 ? (clientX - rect.left) / rect.width : 0;
+          return Math.max(0, Math.min(geo.totalBeats - 0.001, frac * geo.totalBeats));
+        };
+        const barAt = (clientX) => Math.max(1, Math.min(geo.totalBars, Math.floor(beatAt(clientX) / geo.bpb) + 1));
+        let drag = null;
+
+        zone.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          zone.setPointerCapture(e.pointerId);
+          drag = { x: e.clientX, anchor: barAt(e.clientX), moved: false };
+        });
+        zone.addEventListener("pointermove", (e) => {
+          if (!drag) return;
+          if (!drag.moved && Math.abs(e.clientX - drag.x) < 4) return;
+          drag.moved = true;
+          const cur = barAt(e.clientX);
+          arrSel = { type: "range", startBar: Math.min(drag.anchor, cur), endBar: Math.max(drag.anchor, cur), label: "" };
+          updateRangeVisuals(geo.totalBars);
+        });
+        const finish = (e, cancelled) => {
+          if (!drag) return;
+          const d = drag;
+          drag = null;
+          if (cancelled) {
+            renderArrangementPreview();
+            return;
+          }
+          if (d.moved) renderArrangementPreview();
+          else seekTo(Math.floor(beatAt(e.clientX)));
+        };
+        zone.addEventListener("pointerup", (e) => finish(e, false));
+        zone.addEventListener("pointercancel", (e) => finish(e, true));
+        zone.addEventListener("keydown", (e) => {
+          if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+            e.preventDefault();
+            const cur = arrPlayheadBeat === null ? 0 : arrPlayheadBeat;
+            const next = e.key === "ArrowRight" ? cur + geo.bpb : cur - geo.bpb;
+            seekTo(Math.max(0, Math.min(geo.totalBeats - geo.bpb, Math.round(next / geo.bpb) * geo.bpb)));
+          }
+        });
+      }
+
       function renderArrangementPreview() {
         const body = $("arrangementBody");
         const stats = $("arrStats");
+        const oldScroll = body.querySelector(".arr-scroll");
+        const scrollPos = oldScroll ? { left: oldScroll.scrollLeft, top: oldScroll.scrollTop } : null;
+        const active = document.activeElement;
+        const focusKey = active && body.contains(active) && active.dataset ? active.dataset.fkey || null : null;
         body.innerHTML = "";
 
         if (!cachedSession) {
           stats.textContent = "Waiting for session…";
-          addEl(body, "div", "muted", "Connect to Ableton Live to preview your arrangement.");
+          syncZoomSeg(false);
+          addEl(body, "div", "arr-empty", "Connect to Ableton Live to preview your arrangement.");
           return;
         }
 
         const bpb = Math.max(1, (cachedSession.timeSignature && cachedSession.timeSignature.numerator) || 4);
         const sigStr = bpb + "/" + ((cachedSession.timeSignature && cachedSession.timeSignature.denominator) || 4);
+        const tempo = Number(cachedSession.tempo) || 120;
+        const trackWord = cachedTracks.length === 1 ? " track" : " tracks";
 
         const allClips = [];
         let missingTiming = false;
@@ -2667,114 +3693,230 @@
           totalSessionOnly += t.sessionClipCount || 0;
           for (const c of t.clips || []) {
             allClips.push(c);
-            if (!Number.isFinite(c.startTime) || !Number.isFinite(c.duration) || c.duration <= 0) {
-              missingTiming = true;
-            }
+            if (!Number.isFinite(c.startTime) || !Number.isFinite(c.duration) || c.duration <= 0) missingTiming = true;
           }
         }
 
         if (allClips.length === 0) {
-          stats.textContent = cachedTracks.length + " tracks · " + sigStr;
+          arrSel = null;
+          syncZoomSeg(false);
+          stats.textContent = cachedTracks.length + trackWord + " · " + sigStr + " · " + tempo.toFixed(0) + " BPM";
           if (totalSessionOnly > 0) {
             cachedTracks.forEach((t, idx) => {
               if (!t.sessionClipCount) return;
-              const row = addEl(body, "div", "list-row");
-              addEl(row, "span", "", t.name);
-              addEl(row, "span", "mono muted", t.sessionClipCount + " session clips");
-              void idx;
+              const row = addEl(body, "div", "arr-list-row");
+              renderTrackIdentity(row, t, trackColorFor(t, idx));
+              addEl(row, "span", "arr-list-badge", t.sessionClipCount + " session clips");
             });
+            addEl(body, "div", "arr-hint", "Switch to Arrangement or ask Cadence to arrange these clips.");
           } else {
-            addEl(body, "div", "muted", "No arrangement clips yet.");
+            addEl(body, "div", "arr-empty", "No arrangement clips yet.");
           }
           return;
         }
 
         if (missingTiming) {
-          stats.textContent = cachedTracks.length + " tracks · " + allClips.length + " clips";
-          cachedTracks.forEach((t) => {
+          arrSel = null;
+          syncZoomSeg(false);
+          stats.textContent = cachedTracks.length + trackWord + " · " + allClips.length + " clips";
+          cachedTracks.forEach((t, idx) => {
             if (!t.clips || t.clips.length === 0) return;
-            const row = addEl(body, "div", "list-row");
-            addEl(row, "span", "", t.name);
-            addEl(row, "span", "muted", t.clips.map((c) => c.name).join(" · "));
+            const row = addEl(body, "div", "arr-list-row");
+            renderTrackIdentity(row, t, trackColorFor(t, idx));
+            const names = t.clips.map((c) => c.name).join(" · ");
+            addEl(row, "span", "arr-list-clips", names).title = names;
           });
           return;
         }
 
-        const maxBeat = allClips.reduce((m, c) => Math.max(m, c.startTime + c.duration), bpb * 4);
-        const totalBars = Math.max(4, Math.ceil(maxBeat / bpb));
-        const totalBeats = totalBars * bpb;
-        const barStride = totalBars <= 8 ? 1 : totalBars <= 16 ? 2 : totalBars <= 32 ? 4 : 8;
+        const geo = arrGeometry();
+        const { totalBars, totalBeats } = geo;
+        const wide = arrZoom === "wide";
+        const barStride = wide ? 1 : totalBars <= 8 ? 1 : totalBars <= 16 ? 2 : totalBars <= 32 ? 4 : 8;
+        const cues = sortedCues(totalBeats);
+        const anySolo = cachedTracks.some((t) => t.solo);
 
-        stats.textContent = totalBars + " bars · " + cachedTracks.length + (cachedTracks.length === 1 ? " track · " : " tracks · ") + sigStr;
+        if (arrSel && arrSel.type === "range") {
+          arrSel.startBar = Math.max(1, Math.min(totalBars, arrSel.startBar));
+          arrSel.endBar = Math.max(arrSel.startBar, Math.min(totalBars, arrSel.endBar));
+        } else if (arrSel && arrSel.type === "clip" && !findSelectedClip()) {
+          arrSel = null;
+        }
+        if (arrPlayheadBeat !== null && arrPlayheadBeat > totalBeats) arrPlayheadBeat = null;
 
-        const grid = addEl(body, "div", "arr-grid" + (isPlaying ? " arr-playing" : ""));
+        syncZoomSeg(true);
+        stats.textContent = totalBars + " bars · " + cachedTracks.length + trackWord + " · " + sigStr + " · " + tempo.toFixed(0) + " BPM";
+
+        const scroll = addEl(body, "div", "arr-scroll");
+        const grid = addEl(scroll, "div", "arr-grid" + (isPlaying ? " arr-playing" : ""));
         grid.id = "arrGrid";
+        grid.style.setProperty("--arr-cycle-dur", Math.max(1, (totalBeats / tempo) * 60).toFixed(2) + "s");
+        grid.style.minWidth = wide ? "calc(var(--arr-header-w) + " + totalBars * 68 + "px)" : "";
+        applyPlayheadVars(grid, totalBeats);
 
-        // Ruler with bar numbers + subtle beat ticks
-        const rulerRow = addEl(grid, "div", "arr-ruler-row");
-        addEl(rulerRow, "div", "mono muted", "Bars");
+        const pct = (beat) => ((beat / totalBeats) * 100).toFixed(3) + "%";
+
+        // Overlay (section guides, range veil, playhead) spanning every lane
+        const overlay = addEl(grid, "div", "arr-overlay");
+        overlay.setAttribute("aria-hidden", "true");
+        for (const cp of cues) {
+          if (cp.time <= 0) continue;
+          addEl(overlay, "div", "arr-section-guide").style.left = pct(cp.time);
+        }
+        addEl(overlay, "div", "arr-range-veil").id = "arrRangeVeil";
+        addEl(overlay, "div", "arr-playhead");
+
+        // Two-tier ruler
+        const rulerRow = addEl(grid, "div", "arr-ruler-row" + (cues.length ? " has-cues" : ""));
+        addEl(rulerRow, "div", "arr-ruler-corner", "Bars");
         const rulerTrack = addEl(rulerRow, "div", "arr-ruler-track");
 
-        for (let bar = 0; bar <= totalBars; bar += barStride) {
-          if (bar === totalBars && totalBars % barStride !== 0) continue;
-          const pct = (bar / totalBars) * 100;
-          const num = addEl(rulerTrack, "span", "arr-bar-num", String(bar + 1));
-          num.style.left = pct.toFixed(2) + "%";
+        if (cues.length) {
+          const tier = addEl(rulerTrack, "div", "arr-cue-tier");
+          cues.forEach((cp, i) => {
+            const next = cues[i + 1];
+            const startBar = Math.floor(cp.time / bpb) + 1;
+            const endBar = next ? Math.max(startBar, Math.ceil(next.time / bpb)) : totalBars;
+            const flag = addEl(tier, "button", "arr-cue-flag", cp.name);
+            flag.type = "button";
+            flag.dataset.label = cp.name;
+            flag.dataset.startBar = String(startBar);
+            flag.dataset.fkey = "cue:" + startBar + ":" + cp.name;
+            flag.title = cp.name + " · Bars " + startBar + "–" + endBar;
+            flag.setAttribute("aria-label", "Select section " + cp.name + ", bars " + startBar + " to " + endBar);
+            flag.style.left = pct(cp.time);
+            const room = ((next ? next.time : totalBeats) - cp.time) / totalBeats * 100;
+            flag.style.maxWidth = "max(18px, calc(" + room.toFixed(3) + "% - 3px))";
+            flag.onclick = () => {
+              const same = arrSel && arrSel.type === "range" && arrSel.label === cp.name && arrSel.startBar === startBar;
+              arrSel = same ? null : { type: "range", startBar, endBar, label: cp.name };
+              renderArrangementPreview();
+            };
+          });
         }
 
-        if (totalBars <= 16) {
+        const zone = addEl(rulerTrack, "div", "arr-bar-zone");
+        zone.tabIndex = 0;
+        zone.dataset.fkey = "ruler";
+        zone.setAttribute("role", "slider");
+        zone.setAttribute("aria-label", "Timeline ruler: click to seek, drag to select bars, arrow keys move playhead");
+        zone.setAttribute("aria-valuemin", "1");
+        zone.setAttribute("aria-valuemax", String(totalBars));
+        zone.setAttribute("aria-valuenow", String(arrPlayheadBeat === null ? 1 : Math.floor(arrPlayheadBeat / bpb) + 1));
+        for (let bar = 0; bar < totalBars; bar += barStride) {
+          addEl(zone, "span", "arr-bar-tick").style.left = pct(bar * bpb);
+          addEl(zone, "span", "arr-bar-num", String(bar + 1)).style.left = pct(bar * bpb);
+        }
+        if (wide || totalBars <= 16) {
           for (let beat = 1; beat < totalBeats; beat++) {
             if (beat % bpb === 0) continue;
-            const tick = addEl(rulerTrack, "span", "arr-beat-tick");
-            tick.style.left = ((beat / totalBeats) * 100).toFixed(2) + "%";
+            addEl(zone, "span", "arr-beat-tick").style.left = pct(beat);
           }
         }
+        addEl(zone, "span", "arr-range-brace").id = "arrRangeBrace";
+        addEl(zone, "span", "arr-playhead-cap");
+        attachRulerPointer(zone, rulerTrack, geo);
 
-        for (const cp of cachedSession.cuePoints || []) {
-          if (cp.time >= 0 && cp.time <= totalBeats) {
-            const tag = addEl(rulerTrack, "span", "arr-cue-marker", cp.name);
-            tag.style.left = ((cp.time / totalBeats) * 100).toFixed(2) + "%";
-          }
-        }
-
+        // Track lanes
         cachedTracks.forEach((t, idx) => {
           const pal = trackColorFor(t, idx);
-          const isSel = selectedTrackId === t.handleId;
-          const lane = addEl(grid, "div", "arr-lane" + (isSel ? " selected" : ""));
-          lane.onclick = () => selectTrack(t.handleId);
+          const dimmed = Boolean(t.mute) || (anySolo && !t.solo);
+          const lane = addEl(grid, "div", "arr-lane" + (selectedTrackId === t.handleId ? " selected" : "") + (dimmed ? " is-dimmed" : ""));
+          lane.dataset.trackId = t.handleId;
 
-          const label = addEl(lane, "div", "arr-lane-label");
-          label.title = t.name + (t.devices && t.devices.length ? " — " + t.devices.map((d) => d.name).join(" → ") : "");
-          const bar = addEl(label, "span", "arr-lane-bar");
-          bar.style.background = pal.accent;
-          addEl(label, "span", "arr-lane-name", t.name);
+          const head = addEl(lane, "div", "arr-lane-head");
+          head.tabIndex = 0;
+          head.dataset.fkey = "head:" + t.handleId;
+          head.setAttribute("role", "button");
+          head.setAttribute("aria-label", "Select track " + t.name);
+          head.title = t.name + (t.devices && t.devices.length ? " — " + t.devices.map((d) => d.name).join(" → ") : "");
+          head.onclick = () => selectTrack(t.handleId);
+          head.onkeydown = (e) => {
+            if (e.target === head && (e.key === "Enter" || e.key === " ")) {
+              e.preventDefault();
+              selectTrack(t.handleId);
+            }
+          };
+          renderTrackIdentity(head, t, pal);
+
+          const ms = addEl(head, "div", "arr-ms-group");
+          for (const key of ["mute", "solo"]) {
+            const b = addEl(ms, "button", "arr-ms-btn " + key, key === "mute" ? "M" : "S");
+            b.type = "button";
+            b.dataset.fkey = key + ":" + t.handleId;
+            b.setAttribute("aria-pressed", String(Boolean(t[key])));
+            b.setAttribute("aria-label", (key === "mute" ? "Mute " : "Solo ") + t.name);
+            b.title = (key === "mute" ? "Mute " : "Solo ") + t.name;
+            b.onclick = (e) => {
+              e.stopPropagation();
+              toggleTrackState(t, key);
+            };
+            b.onkeydown = (e) => e.stopPropagation();
+          }
 
           const canvas = addEl(lane, "div", "arr-lane-canvas");
+          canvas.onclick = () => selectTrack(t.handleId);
           for (let barIdx = 1; barIdx < totalBars; barIdx++) {
             const gl = addEl(canvas, "div", barIdx % barStride === 0 ? "arr-barline" : "arr-beatline");
-            gl.style.left = ((barIdx / totalBars) * 100).toFixed(2) + "%";
+            gl.style.left = pct(barIdx * bpb);
           }
-          addEl(canvas, "div", "arr-playhead");
 
           for (const c of t.clips || []) {
             const leftPct = Math.max(0, (c.startTime / totalBeats) * 100);
-            const widthPct = Math.max(1.8, Math.min(100 - leftPct, (c.duration / totalBeats) * 100));
-            const clipEl = addEl(canvas, "div", "arr-clip" + (c.muted ? " muted-clip" : ""));
-            clipEl.style.left = leftPct.toFixed(2) + "%";
-            clipEl.style.width = widthPct.toFixed(2) + "%";
+            const widthPct = Math.max(1.2, Math.min(100 - leftPct, (c.duration / totalBeats) * 100));
+            const isSel = arrSel && arrSel.type === "clip" && arrSel.clipId === c.handleId && arrSel.trackId === t.handleId;
+            const clipEl = addEl(canvas, "div", "arr-clip" + (c.muted ? " muted-clip" : "") + (isSel ? " selected" : ""));
+            clipEl.style.left = leftPct.toFixed(3) + "%";
+            clipEl.style.width = widthPct.toFixed(3) + "%";
             clipEl.style.background = pal.fill;
-            clipEl.style.borderLeft = "2px solid " + pal.accent;
+            clipEl.style.borderTopColor = pal.accent;
+            clipEl.tabIndex = 0;
+            clipEl.dataset.fkey = "clip:" + t.handleId + ":" + c.handleId;
+            clipEl.setAttribute("role", "button");
+            clipEl.setAttribute("aria-pressed", String(Boolean(isSel)));
 
-            const startBar = Math.floor(c.startTime / bpb) + 1;
-            const endBar = Math.max(startBar, Math.ceil((c.startTime + c.duration) / bpb));
-            const noteInfo = typeof c.noteCount === "number" ? " · " + c.noteCount + " notes" : "";
-            clipEl.title = c.name + " · Bar " + startBar + "–" + endBar + " (" + c.startTime + "b, " + c.duration + "b)" + noteInfo;
+            const span = barSpan(c.startTime, c.duration, bpb);
+            const noteInfo = typeof c.noteCount === "number" ? " · " + c.noteCount + " notes" : c.kind === "audio" ? " · Audio" : "";
+            clipEl.title = c.name + " · Bar " + span.startBar + "–" + span.endBar + noteInfo;
+            clipEl.setAttribute("aria-label", "Clip " + c.name + " on " + t.name + ", bars " + span.startBar + " to " + span.endBar);
 
-            const svg = buildMidiNotesSvg(c, pal.note);
+            const svg = c.kind === "midi" ? buildMidiNotesSvg(c, pal.note, Boolean(t.isDrum)) : buildAudioWaveformSvg(c, pal.note);
             if (svg) clipEl.appendChild(svg);
             addEl(clipEl, "span", "arr-clip-label", c.name);
+
+            const choose = () => {
+              arrSel = isSel ? null : { type: "clip", trackId: t.handleId, clipId: c.handleId };
+              if (!isSel && selectedTrackId !== t.handleId) {
+                selectedTrackId = t.handleId;
+                renderSessionPane();
+              }
+              renderArrangementPreview();
+            };
+            clipEl.onclick = (e) => {
+              e.stopPropagation();
+              choose();
+            };
+            clipEl.onkeydown = (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                choose();
+              }
+            };
           }
         });
+
+        updateRangeVisuals(totalBars);
+        renderFocusStrip(body, geo);
+
+        if (scrollPos) {
+          scroll.scrollLeft = scrollPos.left;
+          scroll.scrollTop = scrollPos.top;
+        }
+        if (focusKey) {
+          const target = Array.from(body.querySelectorAll("[data-fkey]")).find((el) => el.dataset.fkey === focusKey);
+          if (target) target.focus({ preventScroll: true });
+        }
       }
 
       /* ── Left: Compact Expandable Session Tree ──────────────────────────── */
@@ -3189,6 +4331,8 @@
 
         sending = true;
         activeAbort = new AbortController();
+        liveTurnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+        renderTokenMeter();
         const mode = planMode ? "plan" : "execute";
         const showInLiveHud = Boolean($("liveHudCheckbox").checked);
         $("promptInput").value = "";
@@ -3258,6 +4402,13 @@
                 finalResult = payload;
               } else if (eventName === "error") {
                 streamError = payload.error || "Stream error";
+              } else if (eventName === "usage" && payload.usage) {
+                liveTurnUsage = {
+                  inputTokens: Number(payload.usage.inputTokens) || 0,
+                  outputTokens: Number(payload.usage.outputTokens) || 0,
+                  totalTokens: Number(payload.usage.totalTokens) || 0,
+                };
+                renderTokenMeter();
               } else if (eventName === "session_update") {
                 scheduleLiveRefresh();
               } else {
@@ -3269,12 +4420,28 @@
           if (streamError) throw new Error(streamError);
           if (!finalResult) throw new Error("Stream ended without a final result.");
 
+          const finalUsage = finalResult.usage || liveTurnUsage;
+          sessionUsage.inputTokens += Number(finalUsage.inputTokens) || 0;
+          sessionUsage.outputTokens += Number(finalUsage.outputTokens) || 0;
+          sessionUsage.totalTokens += Number(finalUsage.totalTokens) || 0;
+          sessionUsage.turns += 1;
+          liveTurnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+          renderTokenMeter();
+
           const runRecord = Object.assign({ prompt: text }, finalResult);
           liveTurn.finalize(runRecord);
           const desc = describeRunOutcome(runRecord);
           setChatStatus(desc.footerText, desc.tone);
           await refreshAll();
         } catch (err) {
+          if (liveTurnUsage.totalTokens > 0) {
+            sessionUsage.inputTokens += liveTurnUsage.inputTokens;
+            sessionUsage.outputTokens += liveTurnUsage.outputTokens;
+            sessionUsage.totalTokens += liveTurnUsage.totalTokens;
+            sessionUsage.turns += 1;
+            liveTurnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+            renderTokenMeter();
+          }
           const isAbort = Boolean(activeAbort && activeAbort.signal.aborted) || (err && err.name === "AbortError");
           if (!isAbort && !$("promptInput").value.trim()) {
             $("promptInput").value = text;
@@ -3292,6 +4459,7 @@
           activeAbort = null;
           activeReader = null;
           syncSendButton();
+          renderTokenMeter();
         }
       }
 
@@ -3358,6 +4526,9 @@
         syncInspectorLayout();
       };
 
+      $("arrZoomFit").onclick = () => setArrZoom("fit");
+      $("arrZoomWide").onclick = () => setArrZoom("wide");
+
       $("arrToggleBtn").onclick = () => {
         arrangementCollapsed = !arrangementCollapsed;
         $("arrangementPanel").classList.toggle("collapsed", arrangementCollapsed);
@@ -3412,8 +4583,10 @@
           if ($("cmdModal").classList.contains("open")) closeCmdPalette();
           else openCmdPalette();
         } else if (e.key === "Escape") {
+          const paletteOpen = $("cmdModal").classList.contains("open");
           closeCmdPalette();
           closeAllPopovers();
+          if (!paletteOpen) clearArrSelection();
         }
       });
 
@@ -3460,6 +4633,9 @@
       $("clearChatBtn").onclick = async () => {
         await api("/api/v1/chat/" + encodeURIComponent(chatSessionId), { method: "DELETE" }).catch(() => {});
         selectedRun = null;
+        sessionUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0 };
+        liveTurnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+        renderTokenMeter();
         $("chatLog").innerHTML = "";
         const block = addEl($("chatLog"), "article", "turn-block");
         const outLine = addEl(block, "div", "outcome-line");
@@ -3496,12 +4672,30 @@
       $("oscPlayBtn").onclick = () => triggerTransport("play");
       $("oscStopBtn").onclick = () => triggerTransport("stop");
 
+      $("tokenMeterBtn").onclick = (e) => {
+        e.stopPropagation();
+        const pop = $("tokenPopover");
+        const willOpen = !pop.classList.contains("open");
+        closeAllPopovers();
+        pop.classList.toggle("open", willOpen);
+        $("tokenMeterBtn").setAttribute("aria-expanded", String(willOpen));
+        if (willOpen) renderTokenMeter();
+      };
+
+      $("tokenResetBtn").onclick = () => {
+        sessionUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0 };
+        liveTurnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+        renderTokenMeter();
+        closeAllPopovers();
+      };
+
       renderSuggestionsBar();
       syncInspectorLayout();
       setMode(false);
       renderArrangementPreview();
       renderRightTab();
       renderConnectionUi();
+      renderTokenMeter();
       checkConnectionHealth();
 
       setInterval(() => {

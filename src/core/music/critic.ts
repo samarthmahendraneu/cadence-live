@@ -187,7 +187,7 @@ export function critiqueMidiClip(input: MidiCritiqueInput): MidiCritiqueReport {
       severity: "warn",
       message: `Median pitch (${medianPitch.toFixed(0)}) overlaps sibling register (${siblingMedianPitch.toFixed(0)}).`,
     });
-    suggestions.push("Transpose melody/chords by +12 or bass by -12 semitones to open vertical stereo/mix space.");
+    suggestions.push("Compare whole-octave shifts to separate the parts while staying within the instrument's range.");
   }
 
   // 5. Voice-Leading Smoothness

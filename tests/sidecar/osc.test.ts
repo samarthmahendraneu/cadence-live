@@ -62,8 +62,8 @@ test("v2 AbletonOscSidecar fails closed when disabled and talks UDP to mock Live
       server.send(encodeOscMessage("/cadence/clip/set_automation", [1, 2]), rinfo.port, rinfo.address);
     } else if (msg.address === "/cadence/arrangement/set_automation") {
       server.send(encodeOscMessage("/cadence/arrangement/set_automation", [1, 16]), rinfo.port, rinfo.address);
-    } else if (msg.address === "/cadence/browser/load") {
-      server.send(encodeOscMessage("/cadence/browser/load", [1, String(msg.args[1] ?? "Serum")]), rinfo.port, rinfo.address);
+    } else if (msg.address === "/cadence/browser/load" || msg.address === "/cadence/browser/load_exact") {
+      server.send(encodeOscMessage(msg.address, [1, String(msg.args[1] ?? "Serum")]), rinfo.port, rinfo.address);
     }
   });
 
@@ -106,6 +106,9 @@ test("v2 AbletonOscSidecar fails closed when disabled and talks UDP to mock Live
     const browserRes = await sidecar.loadBrowserItem(0, "Drift Pad");
     assert.equal(browserRes.ok, true);
     assert.equal(browserRes.loadedName, "Drift Pad");
+    const exactPreset = await sidecar.loadBrowserItem(1, "Drift Pad", "instruments", 1000, { trackName: "Audition track" });
+    assert.equal(exactPreset.loadedName, "Drift Pad");
+    assert.deepEqual(received.find((msg) => msg.address === "/cadence/browser/load_exact")?.args, [1, "Drift Pad", "instruments", "Audition track"]);
 
     sidecar.showStatusMessage("Cadence: Writing drums");
     await new Promise((r) => setTimeout(r, 40));

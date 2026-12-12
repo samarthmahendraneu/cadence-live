@@ -6,6 +6,13 @@ import { parseWavHeader, readWavSample } from "./wav-analyzer.js";
 const MAX_INPUT_AUDIO_BYTES = 100 * 1024 * 1024;
 const MAX_MODEL_AUDIO_BYTES = 10 * 1024 * 1024;
 
+interface AudioPreparationOptions {
+  maxDurationSec?: number;
+  targetSampleRate?: number;
+  mono?: boolean;
+  label?: string;
+}
+
 export interface PreparedAudio {
   attachment: AudioAttachment;
   sampleRate: number;
@@ -45,12 +52,7 @@ export function encodePcm16Wav(samples: Float32Array, sampleRate: number, channe
 
 export function prepareAudioForModel(
   filePath: string,
-  opts?: {
-    maxDurationSec?: number;
-    targetSampleRate?: number;
-    mono?: boolean;
-    label?: string;
-  },
+  opts?: AudioPreparationOptions,
 ): PreparedAudio {
   const absPath = path.resolve(filePath);
   const stat = fs.statSync(absPath);
@@ -81,6 +83,10 @@ export function prepareAudioForModel(
     };
   }
 
+  return prepareWavForModel(buf, { ...opts, label: opts?.label ?? path.basename(absPath) });
+}
+
+export function prepareWavForModel(buf: Buffer, opts?: AudioPreparationOptions): PreparedAudio {
   const hdr = parseWavHeader(buf);
   const bytesPerSample = hdr.bitsPerSample / 8;
   const maxDurationSec = Math.max(0.5, Math.min(20, opts?.maxDurationSec ?? 12));
@@ -143,7 +149,7 @@ export function prepareAudioForModel(
     attachment: {
       dataBase64: encodedWav.toString("base64"),
       format: "wav",
-      label: opts?.label ?? path.basename(absPath),
+      label: opts?.label,
       durationSec,
     },
     sampleRate: targetRate,

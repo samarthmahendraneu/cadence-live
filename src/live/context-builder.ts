@@ -347,3 +347,34 @@ export function buildSiblingContext(
   lines.push("╚══════════════════════════════════════════════════════════");
   return lines.join("\n");
 }
+
+/** Return playable sibling notes on the candidate's timeline, or within its Session scene. */
+export function readSiblingMidi(
+  song: LiveSong,
+  targetTrackId: string | undefined,
+  startBeat: number,
+  duration: number,
+  slotIndex?: number,
+): { siblingNotes: MidiNote[]; kickBeats: number[] } {
+  const siblingNotes: MidiNote[] = [];
+  const kickBeats: number[] = [];
+  const endBeat = startBeat + duration;
+  for (const track of song.tracks) {
+    if (track.handleId === targetTrackId || track.kind !== "midi" || track.mute || track.mutedViaSolo) continue;
+    const clips = slotIndex !== undefined
+      ? [track.clipSlots[slotIndex]?.clip]
+      : track.arrangementClips.filter((clip) => clip.startTime < endBeat && clip.endTime > startBeat);
+    const drum = isDrumTrack(track);
+    for (const clip of clips) {
+      if (clip?.kind !== "midi" || clip.muted) continue;
+      const offset = slotIndex === undefined ? clip.startTime - startBeat : 0;
+      for (const note of (clip as LiveMidiClip).notes) {
+        const startTime = note.startTime + offset;
+        if (note.muted || startTime >= duration || startTime + note.duration <= 0) continue;
+        if (!drum) siblingNotes.push({ ...note, startTime });
+        else if ((note.pitch === 35 || note.pitch === 36) && startTime >= 0) kickBeats.push(startTime);
+      }
+    }
+  }
+  return { siblingNotes, kickBeats };
+}

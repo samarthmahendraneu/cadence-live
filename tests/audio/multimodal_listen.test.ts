@@ -14,6 +14,7 @@ import {
   audioTapInstallHint,
   buildWindowsTapArgs,
   captureAbletonAudio,
+  captureReferenceAudio,
   getAudioTapPaths,
   getNativeAudioTapPaths,
   getWindowsAudioTapPaths,
@@ -26,6 +27,7 @@ import {
 import type { AbletonOscSidecar } from "../../src/sidecar/osc-client.js";
 import { parseWavHeader } from "../../src/core/audio/wav-analyzer.js";
 import { createDefaultConfig } from "../../src/core/config.js";
+import { saveLibraryIndex } from "../../src/core/library/indexer.js";
 import { SnapshotStore } from "../../src/core/snapshots/store.js";
 import { createDemoLiveHost, InMemoryLiveHost } from "../../src/live/adapter.js";
 import { runAgent } from "../../src/providers/agent.js";
@@ -240,6 +242,88 @@ test("runAgent injects multimodal audio attachments after tool execution so mode
   const injectedAudioMsg = turn2Msgs.find((m) => m.role === "user" && m.audioAttachments?.length);
   assert.ok(injectedAudioMsg);
   assert.equal(injectedAudioMsg.audioAttachments![0]!.dataBase64, "QUJD");
+});
+
+test("Studio presents all three sample previews before placing the chosen sample", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-sample-choice-"));
+  try {
+    const host = new InMemoryLiveHost({ storageDir: tmp, tempDir: tmp });
+    const track = await host.song.createMidiTrack();
+    const names = ["Soft Clap", "Tight Clap", "Room Clap"];
+    const samplePaths = names.map((name) => path.join(tmp, `${name}.wav`));
+    for (const [index, samplePath] of samplePaths.entries()) {
+      writeToneWav(samplePath, 24000, 1, 0.5 + index * 0.25);
+    }
+    saveLibraryIndex(tmp, {
+      version: 1,
+      scannedAt: new Date().toISOString(),
+      coreLibraryDir: null,
+      kits: [],
+      plugins: [],
+      samples: names.map((name, index) => ({
+        name,
+        path: samplePaths[index]!,
+        source: "custom",
+        category: "clap",
+      })),
+    });
+
+    const config = { ...createDefaultConfig(), provider: "openai" as const, model: "gpt-6.3-astra" };
+    const toolCall = (name: string, args: Record<string, unknown>) => ({
+      message: {
+        content: null,
+        tool_calls: [{ id: name, type: "function" as const, function: { name, arguments: JSON.stringify(args) } }],
+      },
+    });
+    const provider: LLMProvider = {
+      id: config.provider,
+      model: config.model,
+      async complete(req) {
+        const results = req.messages.filter((message) => message.role === "tool");
+        if (results.length === 0) {
+          assert.match(req.messages[0]?.content ?? "", /audition_samples.*before using the chosen path/);
+          return toolCall("search_samples", { query: "clap", category: "clap", auditionable_only: true, limit: 3 });
+        }
+        if (results.length === 1) {
+          const { matches } = JSON.parse(results[0]?.content ?? "{}");
+          const shortlist = matches.map((match: { path: string }) => match.path);
+          assert.deepEqual(shortlist, samplePaths);
+          return toolCall("audition_samples", { sample_paths: shortlist });
+        }
+        if (results.length === 2) {
+          const { audioDelivered, candidates, __audioAttachment } = JSON.parse(results[1]?.content ?? "{}");
+          assert.equal(audioDelivered, true);
+          assert.deepEqual(candidates.map((candidate: { label: string }) => candidate.label), ["A", "B", "C"]);
+          assert.ok(candidates[0].endSec <= candidates[1].startSec);
+          assert.ok(candidates[1].endSec <= candidates[2].startSec);
+          assert.equal(__audioAttachment, undefined);
+          const preview = req.messages.at(-1);
+          assert.equal(preview?.audioAttachments?.length, 1);
+          assert.match(preview?.content ?? "", /compare the audible candidates/);
+          assert.equal(track.devices.length, 0);
+          return toolCall("load_sample_to_simpler", { track_id: track.handleId, sample_path: candidates[1].path });
+        }
+        return { message: { content: "Chose B, Tight Clap." } };
+      },
+    };
+    const agent = new CadenceSessionAgent({
+      host,
+      snapshots: new SnapshotStore(tmp),
+      skills: new SkillRegistry(tmp),
+      storageDir: tmp,
+      getConfig: () => config,
+      providerOverride: provider,
+    });
+    const result = await agent.runTurn({ prompt: "Choose a clap for this track" });
+    assert.deepEqual(result.toolTrace.map((tool) => [tool.name, tool.ok]), [
+      ["search_samples", true],
+      ["audition_samples", true],
+      ["load_sample_to_simpler", true],
+    ]);
+    assert.deepEqual(track.devices.map((device) => device.sampleFilePath), [samplePaths[1]]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("listen_to_audio MCP tool works with WAV files & Audio tracks, surfaces silence, and calls listener when configured", async () => {
@@ -756,6 +840,19 @@ test("Windows tap server emits a verified process capture and discards unconfirm
     },
   });
   try {
+    const referenceRequest = {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ durationSec: 1, processHint: "Google Chrome", excludeProcess: "Live" }),
+    };
+    const legacyReference = await fetch(`${srv.url}/capture`, referenceRequest);
+    assert.equal(legacyReference.status, 400);
+    assert.match(((await legacyReference.json()) as { error: string }).error, /macOS 14\.2\+/);
+    const dedicatedReference = await fetch(`${srv.url}/capture/reference`, referenceRequest);
+    assert.equal(dedicatedReference.status, 404);
+    assert.deepEqual(seen, []);
+    assert.deepEqual(captures, []);
+
     const withPid = await fetch(`${srv.url}/capture/ableton-live`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -816,6 +913,165 @@ test("Windows Live listening rejects missing or global capture mode before audio
     assert.equal(isolated.prepared.isSilent, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("captureReferenceAudio and listen_to_reference capture browser/app reference audio with DSP, silence guard, and readonly access", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-ref-listen-"));
+  const host = createDemoLiveHost(tmp);
+  const snapshots = new SnapshotStore(tmp);
+  const capturedReqs: Array<{ processHint: string; excludeProcess?: string; durationSec: number }> = [];
+
+  try {
+    // 1. captureReferenceAudio forwards app + excludeProcess="Live" and runs broadcast DSP
+    const refRes = await captureReferenceAudio({
+      storageDir: tmp,
+      app: "Google Chrome",
+      durationSec: 12,
+      fallbackBpm: 124,
+      _captureFn: async (req) => {
+        capturedReqs.push({
+          processHint: req.processHint,
+          excludeProcess: req.excludeProcess,
+          durationSec: req.durationSec,
+        });
+        writeToneWav(req.outPath, 44100, 2, 1.0, 0.35);
+        return { mode: "reference_single_app_tap(procs=2)" };
+      },
+    });
+    assert.equal(refRes.captureSource, "reference_audio");
+    assert.equal(refRes.app, "Google Chrome");
+    assert.equal(refRes.tapMode, "reference_single_app_tap(procs=2)");
+    assert.equal(refRes.prepared.isSilent, false);
+    assert.equal(refRes.warning, undefined);
+    assert.ok(refRes.dsp && Number.isFinite(refRes.dsp.lufsIntegrated));
+    assert.match(refRes.prepared.attachment.label ?? "", /Reference \(Google Chrome, 12s\)/);
+    assert.deepEqual(capturedReqs[0], {
+      processHint: "Google Chrome",
+      excludeProcess: "Live",
+      durationSec: 12,
+    });
+
+    // 2. Silent reference capture produces an honest actionable warning
+    const silentRes = await captureReferenceAudio({
+      storageDir: tmp,
+      app: "Spotify",
+      durationSec: 6,
+      _captureFn: async (req) => {
+        writeToneWav(req.outPath, 44100, 2, 1.0, 0);
+        return { mode: "reference_single_app_tap(procs=1)" };
+      },
+    });
+    assert.equal(silentRes.prepared.isSilent, true);
+    assert.match(silentRes.warning ?? "", /near-silent/i);
+    assert.match(silentRes.warning ?? "", /Spotify/);
+
+    // 3. listen_to_reference MCP tool works in readonly scope and attaches __audioAttachment for multimodal agents
+    const mcpOut = (await executeMcpTool(
+      "listen_to_reference",
+      { app: "auto", duration_sec: 10 },
+      {
+        host,
+        snapshots,
+        scope: "readonly",
+        storageDir: tmp,
+        inlineAudioForAgent: true,
+        _referenceCaptureFn: async (req) => {
+          writeToneWav(req.outPath, 44100, 2, 1.0, 0.4);
+          return { mode: "reference_single_app_tap(procs=1)" };
+        },
+      },
+    )) as {
+      captureSource: string;
+      app: string;
+      tapMode: string;
+      audioMeta: { isSilent: boolean };
+      dsp: { lufsIntegrated: number };
+      __audioAttachment?: { dataBase64: string; label?: string };
+    };
+    assert.equal(mcpOut.captureSource, "reference_audio");
+    assert.equal(mcpOut.app, "auto");
+    assert.equal(mcpOut.tapMode, "reference_single_app_tap(procs=1)");
+    assert.equal(mcpOut.audioMeta.isSilent, false);
+    assert.ok(Number.isFinite(mcpOut.dsp.lufsIntegrated));
+    assert.ok(mcpOut.__audioAttachment && mcpOut.__audioAttachment.dataBase64.length > 50);
+
+    // 4. The dedicated reference endpoint forwards the Live exclusion.
+    const tapToken = "cad_adm_ref_test_token_123456";
+    let serverSeen: { processHint: string; excludeProcess?: string } | null = null;
+    const srv = await startAudioTapHttpServer({
+      storageDir: tmp,
+      token: tapToken,
+      port: 0,
+      _platform: "darwin",
+      _captureFn: async (req) => {
+        serverSeen = { processHint: req.processHint, excludeProcess: req.excludeProcess };
+        writeToneWav(req.outPath, 44100, 2, 0.5, 0.3);
+        return { mode: req.processHint === "Safari" ? "global_tap" : "reference_single_app_tap(procs=1)" };
+      },
+    });
+    try {
+      const capRes = await fetch(`${srv.url}/capture/reference`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tapToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ durationSec: 8, processHint: "Google Chrome", excludeProcess: "Live" }),
+      });
+      assert.equal(capRes.status, 200);
+      assert.deepEqual(serverSeen, { processHint: "Google Chrome", excludeProcess: "Live" });
+
+      const wrongScope = await fetch(`${srv.url}/capture/reference`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tapToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ durationSec: 8, processHint: "Safari", excludeProcess: "Live" }),
+      });
+      assert.equal(wrongScope.status, 400);
+      assert.match(((await wrongScope.json()) as { error: string }).error, /Could not verify reference audio capture/);
+    } finally {
+      await srv.close();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("reference audio verifies capture scope before returning an attachment", async () => {
+  const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-ref-scope-"));
+  try {
+    for (const app of ["Google Chrome", "auto"]) {
+      for (const mode of [
+        undefined,
+        "global_tap",
+        "reference_system_tap(excluding=1)",
+        "reference_process_tap(chrome,music)",
+        "process_tap(pid=1234)",
+      ]) {
+        await assert.rejects(() => captureReferenceAudio({
+          storageDir,
+          app,
+          durationSec: 3,
+          _captureFn: async ({ outPath }) => {
+            writeToneWav(outPath, 24000, 1, 0.5);
+            return { mode };
+          },
+        }), /Could not verify reference audio capture/);
+      }
+    }
+
+    const system = await captureReferenceAudio({
+      storageDir,
+      app: "system",
+      durationSec: 3,
+      _captureFn: async ({ outPath, processHint, excludeProcess }) => {
+        assert.equal(processHint, "system");
+        assert.equal(excludeProcess, "Live");
+        writeToneWav(outPath, 24000, 1, 0.5);
+        return { mode: "reference_system_tap(excluding=1)" };
+      },
+    });
+    assert.equal(system.tapMode, "reference_system_tap(excluding=1)");
+    assert.equal(system.prepared.isSilent, false);
+  } finally {
+    fs.rmSync(storageDir, { recursive: true, force: true });
   }
 });
 

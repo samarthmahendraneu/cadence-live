@@ -89,6 +89,10 @@ export interface LiveClip {
 
 export interface LiveMidiClip extends LiveClip {
   readonly kind: "midi";
+  readonly startMarker?: number;
+  readonly endMarker?: number;
+  readonly loopStart?: number;
+  readonly loopEnd?: number;
   notes: MidiNote[];
 }
 
@@ -404,6 +408,18 @@ function wrapClip(c: Clip<"1.0.0">): LiveClip {
       },
       get duration() {
         return c.duration;
+      },
+      get startMarker() {
+        return c.startMarker;
+      },
+      get endMarker() {
+        return c.endMarker;
+      },
+      get loopStart() {
+        return c.loopStart;
+      },
+      get loopEnd() {
+        return c.loopEnd;
       },
       get looping() {
         return c.looping;

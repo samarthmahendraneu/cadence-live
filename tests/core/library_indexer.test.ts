@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { executeMcpTool } from "../../src/bridge/mcp-handler.js";
+import { executeMcpTool, listMcpTools } from "../../src/bridge/mcp-handler.js";
+import { encodePcm16Wav } from "../../src/core/audio/audio-encoder.js";
+import { parseWavHeader } from "../../src/core/audio/wav-analyzer.js";
 import { createDefaultConfig } from "../../src/core/config.js";
 import {
   inferSampleCategory,
@@ -18,6 +20,76 @@ import {
 import { SnapshotStore } from "../../src/core/snapshots/store.js";
 import { createDemoLiveHost } from "../../src/live/adapter.js";
 import { buildPadsIntoRack } from "../../src/live/drum-kits.js";
+
+test("sample audition keeps A/B/C labels across unavailable entries and delivers a single WAV", async () => {
+  const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-sample-audition-"));
+  try {
+    const paths = ["A.wav", "B.flac", "C.aiff"].map((file) => path.join(storageDir, file));
+    const sampleRate = 24000;
+    const wave = Float32Array.from({ length: 4800 }, (_, i) => 0.5 * Math.sin(2 * Math.PI * 200 * i / sampleRate));
+    fs.writeFileSync(paths[0], encodePcm16Wav(wave, sampleRate, 1));
+
+    const aiff = Buffer.alloc(54 + wave.length * 4);
+    aiff.write("FORM", 0);
+    aiff.writeUInt32BE(aiff.length - 8, 4);
+    aiff.write("AIFFCOMM", 8);
+    aiff.writeUInt32BE(18, 16);
+    aiff.writeUInt16BE(2, 20);
+    aiff.writeUInt32BE(wave.length, 22);
+    aiff.writeUInt16BE(16, 26);
+    aiff.writeUInt16BE(0x400d, 28);
+    aiff.writeBigUInt64BE(0xbb80000000000000n, 30); // 24000 Hz, extended precision
+    aiff.write("SSND", 38);
+    aiff.writeUInt32BE(aiff.length - 46, 42);
+    for (let i = 0; i < wave.length; i++) {
+      aiff.writeInt16BE(Math.round(wave[i] * 8192), 54 + i * 4);
+      aiff.writeInt16BE(Math.round(wave[i] * 8192), 56 + i * 4);
+    }
+    fs.writeFileSync(paths[2], aiff);
+    saveLibraryIndex(storageDir, {
+      version: 1,
+      scannedAt: new Date().toISOString(),
+      coreLibraryDir: null,
+      kits: [],
+      plugins: [],
+      samples: paths.map((file) => ({ name: path.basename(file), source: "custom", category: "kick", path: file })),
+    });
+
+    const ctx = { host: createDemoLiveHost(storageDir), snapshots: new SnapshotStore(storageDir), storageDir, scope: "readonly" as const };
+    assert.ok(listMcpTools("readonly", true).some((tool) => tool.name === "audition_samples"));
+    const search = await executeMcpTool("search_samples", { auditionable_only: true, limit: 2 }, ctx) as {
+      matches: Array<{ path: string; previewFormat: string }>;
+    };
+    assert.deepEqual(search.matches.map((sample) => [sample.path, sample.previewFormat]), [[paths[0], "wav"], [paths[2], "aiff"]]);
+    const result = await executeMcpTool("audition_samples", { sample_paths: paths }, { ...ctx, inlineAudioForAgent: true }) as {
+      audioDelivered: boolean;
+      comparisonBasis: string;
+      candidates: Array<{ label: string; status: string; startSec?: number; endSec?: number; dsp?: { rmsDbfs: number } }>;
+      __audioAttachment: { dataBase64: string; durationSec: number };
+    };
+    assert.equal(result.audioDelivered, true);
+    assert.equal(result.comparisonBasis, "audio");
+    assert.deepEqual(result.candidates.map(({ label, status, startSec, endSec }) => [label, status, startSec, endSec]), [
+      ["A", "ready", 0, 0.2],
+      ["B", "unavailable", undefined, undefined],
+      ["C", "ready", 0.55, 0.75],
+    ]);
+    assert.ok(result.candidates[0].dsp!.rmsDbfs > result.candidates[2].dsp!.rmsDbfs);
+    const wav = Buffer.from(result.__audioAttachment.dataBase64, "base64");
+    const { channels, dataStart, sampleCount } = parseWavHeader(wav);
+    assert.equal(channels, 2);
+    assert.equal(sampleCount, 18000);
+    assert.ok(wav.subarray(dataStart + 4800 * 4, dataStart + 13200 * 4).every((byte) => byte === 0));
+
+    const dspResult = await executeMcpTool("audition_samples", { sample_paths: [paths[0], paths[2]] }, ctx) as typeof result;
+    assert.equal(dspResult.audioDelivered, false);
+    assert.equal(dspResult.comparisonBasis, "dsp");
+    assert.equal(dspResult.__audioAttachment, undefined);
+    await assert.rejects(executeMcpTool("audition_samples", { sample_paths: [paths[0], paths[0]] }, ctx), /distinct sample_paths/);
+  } finally {
+    fs.rmSync(storageDir, { recursive: true, force: true });
+  }
+});
 
 test("library indexer categorizes, scans user/splice/custom sample dirs, persists, and searches cleanly", () => {
   assert.equal(inferSampleCategory("/samples/Kicks/808_Kick.wav"), "808");

@@ -201,6 +201,29 @@ function requireWindowsLiveCaptureMode(mode: unknown, outPath: string, expectedP
   return mode as string;
 }
 
+function isMacProcessCaptureMode(mode: string | undefined): mode is string {
+  return typeof mode === "string" && /^process_tap\(.+\)$/.test(mode);
+}
+
+function requireMacLiveCaptureMode(mode: string | undefined, outPath: string): string {
+  if (!isMacProcessCaptureMode(mode)) {
+    fs.rmSync(outPath, { force: true });
+    throw new Error("Could not verify Ableton-only macOS capture. Start Live and reinstall the current audio tap helper with `cadence audio tap-install`.");
+  }
+  return mode;
+}
+
+function requireReferenceCaptureMode(mode: string | undefined, requestedApp: string, outPath: string): string {
+  const referenceMode = requestedApp.toLowerCase() === "system"
+    ? /^reference_system_tap\(excluding=\d+\)$/
+    : /^reference_single_app_tap\(procs=[1-9]\d*\)$/;
+  if (!mode || !referenceMode.test(mode)) {
+    fs.rmSync(outPath, { force: true });
+    throw new Error("Could not verify reference audio capture. Play the requested app and reinstall the current macOS helper with `cadence audio tap-install`.");
+  }
+  return mode;
+}
+
 function pruneOldCaptures(capturesDir: string, keep = 10): void {
   try {
     if (!fs.existsSync(capturesDir)) return;
@@ -362,9 +385,18 @@ async function execAudioTap(opts: {
   durationSec: number;
   processHint: string;
   pid?: number;
+  excludeProcess?: string;
 }): Promise<{ mode?: string }> {
   const timeoutMs = (opts.durationSec + 12) * 1000;
   const metaPath = `${opts.outPath}.meta.json`;
+  const macCaptureArgs = [
+    "--out", opts.outPath,
+    "--meta", metaPath,
+    "--duration", String(opts.durationSec),
+    "--process", opts.processHint,
+    "--no-global",
+    ...(opts.excludeProcess ? ["--exclude", opts.excludeProcess] : []),
+  ];
 
   if (process.platform === "darwin" && fs.existsSync(opts.appDir)) {
     try {
@@ -376,14 +408,7 @@ async function execAudioTap(opts: {
           "-a",
           opts.appDir,
           "--args",
-          "--out",
-          opts.outPath,
-          "--meta",
-          metaPath,
-          "--duration",
-          String(opts.durationSec),
-          "--process",
-          opts.processHint,
+          ...macCaptureArgs,
         ],
         { timeout: timeoutMs },
       );
@@ -420,16 +445,7 @@ async function execAudioTap(opts: {
         pid: opts.pid,
         metaPath,
       })
-    : [
-        "--out",
-        opts.outPath,
-        "--meta",
-        metaPath,
-        "--duration",
-        String(opts.durationSec),
-        "--process",
-        opts.processHint,
-      ];
+    : macCaptureArgs;
 
   let stdout = "";
   try {
@@ -463,7 +479,8 @@ function requestLoopbackTapCapture(opts: {
   outPath: string;
   processHint?: string;
   pid?: number;
-  windowsLiveOnly?: boolean;
+  excludeProcess?: string;
+  route: "/capture/ableton-live" | "/capture/reference";
 }): Promise<{ wavPath: string; mode?: string }> {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify({
@@ -471,13 +488,14 @@ function requestLoopbackTapCapture(opts: {
       outPath: opts.outPath,
       processHint: opts.processHint ?? "Live",
       ...(opts.pid !== undefined && Number.isFinite(opts.pid) && opts.pid > 0 ? { pid: Math.trunc(opts.pid) } : {}),
+      ...(opts.excludeProcess ? { excludeProcess: opts.excludeProcess } : {}),
     });
     const req = http.request(
       {
         hostname: "127.0.0.1",
         port: opts.port,
-        // Old daemons only know /capture and may silently fall back to the system mix.
-        path: opts.windowsLiveOnly ? "/capture/ableton-live" : "/capture",
+        // Old daemons only know /capture and do not enforce the requested scope.
+        path: opts.route,
         method: "POST",
         headers: {
           Host: `127.0.0.1:${opts.port}`,
@@ -498,8 +516,9 @@ function requestLoopbackTapCapture(opts: {
           } catch {
             // handled below
           }
-          if (opts.windowsLiveOnly && res.statusCode === 404) {
-            reject(new Error("The running audio tap server does not support Ableton-only capture. Restart `cadence audio tap-serve` or `cadence chat` with the current CLI."));
+          if (res.statusCode === 404) {
+            const scope = opts.route === "/capture/reference" ? "reference" : "Ableton-only";
+            reject(new Error(`The running audio tap server does not support ${scope} capture. Restart \`cadence audio tap-serve\` or \`cadence chat\` with the current CLI.`));
             return;
           }
           if ((res.statusCode ?? 500) >= 400 || !parsed.ok || !parsed.wavPath) {
@@ -536,6 +555,7 @@ export async function startAudioTapHttpServer(opts: {
     durationSec: number;
     processHint: string;
     pid: number;
+    excludeProcess?: string;
   }) => Promise<{ mode?: string }>;
 }): Promise<AudioTapServerHandle> {
   const platform = opts._platform ?? process.platform;
@@ -576,7 +596,9 @@ export async function startAudioTapHttpServer(opts: {
       return;
     }
 
-    if (method !== "POST" || (pathname !== "/capture" && !(pathname === "/capture/ableton-live" && backend === "wasapi_loopback"))) {
+    if (method !== "POST" || (pathname !== "/capture" &&
+        !(pathname === "/capture/ableton-live" && backend !== null) &&
+        !(pathname === "/capture/reference" && backend === "coreaudio_process_tap"))) {
       send(404, { ok: false, error: "Not found" });
       return;
     }
@@ -600,14 +622,27 @@ export async function startAudioTapHttpServer(opts: {
             outPath?: string;
             processHint?: string;
             pid?: number;
+            excludeProcess?: string;
           };
           const durationSec = Math.max(1, Math.min(20, Number(body.durationSec ?? 8)));
-          const processHint = typeof body.processHint === "string" && body.processHint.trim()
+          const reference = pathname === "/capture/reference";
+          const abletonOnly = pathname === "/capture/ableton-live";
+          const excludeProcess = reference ? "Live"
+            : typeof body.excludeProcess === "string" && body.excludeProcess.trim()
+            ? body.excludeProcess.trim()
+            : undefined;
+          if (excludeProcess && backend !== "coreaudio_process_tap") {
+            throw new Error("App reference audio capture requires macOS 14.2+.");
+          }
+          if (abletonOnly && excludeProcess) {
+            throw new Error("Ableton-only capture cannot exclude a process.");
+          }
+          const processHint = !abletonOnly && typeof body.processHint === "string" && body.processHint.trim()
             ? body.processHint.trim()
-            : "Live";
+            : reference ? "auto" : "Live";
           const requestedPid = Number(body.pid);
           const pid = Number.isSafeInteger(requestedPid) && requestedPid > 0 && requestedPid <= 0xffffffff ? requestedPid : 0;
-          const defaultOut = path.join(capturesDir, `ableton_${Date.now()}-${randomUUID()}.wav`);
+          const defaultOut = path.join(capturesDir, `${reference ? "reference" : "ableton"}_${Date.now()}-${randomUUID()}.wav`);
           const targetOut = body.outPath
             ? assertPathInside(capturesDir, body.outPath)
             : defaultOut;
@@ -616,7 +651,7 @@ export async function startAudioTapHttpServer(opts: {
           let mode: string | undefined;
           let capturePid = pid || undefined;
           if (opts._captureFn) {
-            const r = await opts._captureFn({ outPath: targetOut, durationSec, processHint, pid });
+            const r = await opts._captureFn({ outPath: targetOut, durationSec, processHint, pid, excludeProcess });
             mode = r.mode;
           } else {
             if (!fs.existsSync(binaryPath)) {
@@ -634,12 +669,19 @@ export async function startAudioTapHttpServer(opts: {
               durationSec,
               processHint,
               pid: capturePid,
+              excludeProcess,
             });
             mode = tapRes.mode;
           }
-          mode = backend === "wasapi_loopback"
-            ? requireWindowsLiveCaptureMode(mode, targetOut, capturePid)
-            : mode ?? "process_tap";
+          if (backend === "wasapi_loopback") {
+            mode = requireWindowsLiveCaptureMode(mode, targetOut, capturePid);
+          } else if (excludeProcess) {
+            mode = requireReferenceCaptureMode(mode, processHint, targetOut);
+          } else if (abletonOnly) {
+            mode = requireMacLiveCaptureMode(mode, targetOut);
+          } else {
+            mode ??= "process_tap";
+          }
 
           pruneOldCaptures(capturesDir, 10);
           send(200, { ok: true, wavPath: targetOut, mode });
@@ -867,6 +909,7 @@ export async function captureAbletonAudio(opts: {
   durationSec?: number;
   mono?: boolean;
   label?: string;
+  requireStoppedTransport?: boolean;
   bridgeAdminToken?: string;
   tapServerPort?: number;
   /** Test hooks to exercise capture validation without running native helpers. */
@@ -942,19 +985,12 @@ export async function captureAbletonAudio(opts: {
     fs.mkdirSync(capturesDir, { recursive: true, mode: 0o700 });
     capturedPath = path.join(capturesDir, `ableton_${Date.now()}-${randomUUID()}.wav`);
 
-    // Save original solo state across all tracks so temporary soloing is 100% non-destructive
+    // Save original solo states before changing playback isolation.
     const origSolo = new Map<LiveTrack, boolean>();
-    if (matchedSoloTracks.length > 0) {
-      const soloIds = new Set(matchedSoloTracks.map((t) => t.handleId));
-      for (const t of opts.host.song.tracks) {
-        origSolo.set(t, t.solo);
-        t.solo = soloIds.has(t.handleId);
-      }
-    }
-
     let prevTransport: OscTransportState | null = null;
     let oscStartedPlayback = false;
     let tapPid: number | undefined;
+    let changedTransport = false;
 
     try {
       if (opts.osc?.isEnabled()) {
@@ -963,16 +999,36 @@ export async function captureAbletonAudio(opts: {
           oscConnected = true;
           autoTransport = "osc_autoplay";
           prevTransport = await opts.osc.getTransportState(600).catch(() => null);
+        }
+      }
+
+      if (opts.requireStoppedTransport && (!prevTransport || prevTransport.isPlaying)) {
+        throw new Error("Sound audition requires a connected CadenceOSC and stopped Ableton transport.");
+      }
+
+      if (matchedSoloTracks.length > 0) {
+        const soloIds = new Set(matchedSoloTracks.map((t) => t.handleId));
+        for (const t of opts.host.song.tracks) {
+          origSolo.set(t, t.solo);
+          t.solo = soloIds.has(t.handleId);
+        }
+      }
+
+      if (oscConnected && opts.osc) {
+        changedTransport = true;
+        if (opts.requireStoppedTransport) {
+          if (prevTransport?.loopEnabled) await opts.osc.setLoop(false);
+        } else {
           if (opts.loopRegion !== false && win.endBeat > win.startBeat) {
             await opts.osc.setLoop(true, win.startBeat, Math.max(1, win.endBeat - win.startBeat)).catch(() => {});
           }
-          await opts.osc.setPlayhead(win.startBeat);
-          await sleepMs(80);
-          await opts.osc.play();
-          oscStartedPlayback = true;
-          // Give Live's audio engine a brief moment to start streaming before capture begins
-          await sleepMs(160);
         }
+        await opts.osc.setPlayhead(win.startBeat);
+        await sleepMs(80);
+        await opts.osc.play();
+        oscStartedPlayback = true;
+        // Give Live's audio engine a brief moment to start streaming before capture begins.
+        await sleepMs(160);
       }
 
       if (opts._captureOverride) {
@@ -1011,9 +1067,8 @@ export async function captureAbletonAudio(opts: {
               outPath: capturedPath,
               processHint: "Live",
               pid: tapPid,
-              windowsLiveOnly,
+              route: "/capture/ableton-live",
             });
-            if (!windowsLiveOnly) capturedPath = remote.wavPath;
             captureMode = remote.mode;
           } catch (remoteErr) {
             const rMsg = (remoteErr as Error).message;
@@ -1027,13 +1082,19 @@ export async function captureAbletonAudio(opts: {
         }
       }
       if (windowsLiveOnly) captureMode = requireWindowsLiveCaptureMode(captureMode, capturedPath, tapPid);
+      if (backend === "coreaudio_process_tap" && !opts._captureOverride) {
+        captureMode = requireMacLiveCaptureMode(captureMode, capturedPath);
+      }
     } finally {
-      if (oscStartedPlayback && opts.osc) {
-        if (!prevTransport?.isPlaying) {
+      if (changedTransport && opts.osc) {
+        if (oscStartedPlayback && !prevTransport?.isPlaying) {
           await opts.osc.stop().catch(() => {});
         }
         if (prevTransport) {
           await opts.osc.setLoop(prevTransport.loopEnabled).catch(() => {});
+          if (opts.requireStoppedTransport) {
+            await opts.osc.setPlayhead(prevTransport.currentBeat).catch(() => {});
+          }
         }
       }
       for (const [track, wasSolo] of origSolo) {
@@ -1096,6 +1157,146 @@ export async function captureAbletonAudio(opts: {
     dsp,
     prepared,
     listenedRange,
+    ...(warning ? { warning } : {}),
+  };
+}
+
+export interface CaptureReferenceOptions {
+  storageDir: string;
+  /** App name or mode: "auto", "Google Chrome", "Safari", "Spotify", "Arc", "Brave", "Firefox", "Apple Music", "system", or custom app name */
+  app?: string;
+  durationSec?: number;
+  mono?: boolean;
+  label?: string;
+  fallbackBpm?: number;
+  bridgeAdminToken?: string;
+  tapServerPort?: number;
+  /** Test hook: override capture execution in unit tests */
+  _captureFn?: (req: {
+    outPath: string;
+    durationSec: number;
+    processHint: string;
+    excludeProcess?: string;
+  }) => Promise<{ mode?: string }>;
+}
+
+export interface CaptureReferenceResult {
+  captureSource: "reference_audio";
+  app: string;
+  tapMode: string;
+  wavPath: string;
+  dsp: WavAnalysis | null;
+  prepared: PreparedAudio;
+  warning?: string;
+}
+
+/**
+ * Capture live reference audio from a browser or music app (YouTube in Chrome/Safari/Arc/Brave,
+ * Spotify, Apple Music, or System Audio excluding Ableton Live) via macOS CadenceAudioTap.app
+ * (or the loopback `cadence audio tap-serve` daemon when inside Ableton's ExtensionHost sandbox).
+ */
+export async function captureReferenceAudio(opts: CaptureReferenceOptions): Promise<CaptureReferenceResult> {
+  if (!opts._captureFn && process.platform !== "darwin") {
+    throw new Error(
+      "Live browser/app reference audio capture currently requires macOS 14.2+. On Windows or Linux, pass a local WAV file to listen_to_audio(source='file').",
+    );
+  }
+  const durationSec = Math.max(3, Math.min(20, Number(opts.durationSec ?? 12)));
+  const requestedApp = typeof opts.app === "string" && opts.app.trim() ? opts.app.trim() : "auto";
+  const { appDir, binaryPath, capturesDir } = getAudioTapPaths(opts.storageDir);
+  fs.mkdirSync(capturesDir, { recursive: true, mode: 0o700 });
+
+  const capturedPath = path.join(capturesDir, `reference_${Date.now()}-${randomUUID()}.wav`);
+  let tapMode: string | undefined;
+
+  if (opts._captureFn) {
+    const r = await opts._captureFn({
+      outPath: capturedPath,
+      durationSec,
+      processHint: requestedApp,
+      excludeProcess: "Live",
+    });
+    tapMode = r.mode;
+  } else {
+    if (!fs.existsSync(binaryPath)) {
+      try {
+        await installAudioTapHelper(opts.storageDir);
+      } catch (installErr) {
+        if (!isSandboxPermissionError(installErr)) {
+          throw installErr;
+        }
+      }
+    }
+    try {
+      const tapRes = await execAudioTap({
+        appDir,
+        binaryPath,
+        outPath: capturedPath,
+        durationSec,
+        processHint: requestedApp,
+        excludeProcess: "Live",
+      });
+      tapMode = tapRes.mode;
+    } catch (tapErr) {
+      if (!isSandboxPermissionError(tapErr)) {
+        throw tapErr;
+      }
+      const tapPort = opts.tapServerPort ?? DEFAULT_AUDIO_TAP_PORT;
+      if (!opts.bridgeAdminToken) {
+        throw new Error(
+          `Ableton ExtensionHost sandbox blocks launching CadenceAudioTap directly. Keep \`cadence chat\` open or run \`cadence audio tap-serve\` in Terminal (binds 127.0.0.1:${tapPort}) so Web Studio & MCP can capture live reference audio.`,
+        );
+      }
+      try {
+        const remote = await requestLoopbackTapCapture({
+          port: tapPort,
+          token: opts.bridgeAdminToken,
+          durationSec,
+          outPath: capturedPath,
+          processHint: requestedApp,
+          excludeProcess: "Live",
+          route: "/capture/reference",
+        });
+        tapMode = remote.mode;
+      } catch (remoteErr) {
+        const rMsg = (remoteErr as Error).message;
+        if (/ECONNREFUSED|connect/i.test(rMsg)) {
+          throw new Error(
+            `Ableton ExtensionHost sandbox blocks launching CadenceAudioTap directly. Keep \`cadence chat\` open or run \`cadence audio tap-serve\` in Terminal (binds 127.0.0.1:${tapPort}) so Web Studio & MCP can capture live reference audio.`,
+          );
+        }
+        throw remoteErr;
+      }
+    }
+  }
+
+  tapMode = requireReferenceCaptureMode(tapMode, requestedApp, capturedPath);
+  pruneOldCaptures(capturesDir, 10);
+
+  const dsp = analyzeWavFile(capturedPath, opts.fallbackBpm ?? 120);
+  const label = opts.label ?? `Reference (${requestedApp}, ${durationSec}s)`;
+  const prepared = prepareAudioForModel(capturedPath, {
+    maxDurationSec: durationSec,
+    mono: opts.mono ?? true,
+    label,
+  });
+
+  let warning: string | undefined;
+  if (prepared.isSilent) {
+    warning =
+      `Captured reference audio from "${requestedApp}" is near-silent (RMS < -72 dBFS). ` +
+      `Make sure the reference track (YouTube/Spotify/etc.) is actively playing with audible volume, ` +
+      `and confirm CadenceAudioTap (${appDir}) is enabled in ` +
+      `macOS System Settings -> Privacy & Security -> Screen & System Audio Recording -> System Audio Recording Only.`;
+  }
+
+  return {
+    captureSource: "reference_audio",
+    app: requestedApp,
+    tapMode,
+    wavPath: capturedPath,
+    dsp,
+    prepared,
     ...(warning ? { warning } : {}),
   };
 }

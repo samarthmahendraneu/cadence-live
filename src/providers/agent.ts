@@ -21,6 +21,7 @@ export interface AgentTool {
 export type AgentStepEvent =
   | { type: "step_start"; step: number; maxIterations: number }
   | { type: "reasoning"; step: number; text: string }
+  | { type: "usage"; step: number; usage: TokenUsage }
   | { type: "tool_start"; step: number; toolName: string; args: Record<string, unknown> }
   | { type: "tool_end"; step: number; toolName: string; ok: boolean; durationMs: number; summary: string };
 
@@ -109,6 +110,9 @@ export async function runAgent(opts: {
       throw err;
     }
     addUsage(usage, response.usage);
+    if (usage.totalTokens > 0) {
+      opts.onEvent?.({ type: "usage", step: stepNum, usage: { ...usage } });
+    }
 
     const calls = response.message.tool_calls ?? [];
     const reasoningSnippet =
@@ -193,11 +197,14 @@ export async function runAgent(opts: {
 
     if (pendingAudio.length > 0) {
       capturedAudio.push(...pendingAudio);
+      const labels = pendingAudio.map((audio, index) => `${index + 1}. ${audio.label || "Audio"}`);
       messages.push({
         role: "user",
-        content:
-          "Listen closely to the captured Ableton Live audio attached above (paired with the DSP telemetry). " +
-          "Evaluate groove/pocket, kick/bass weight, tuning, chord timbre, FX balance, and harshness; if anything sounds off or incomplete, refine the tracks/devices/MIDI directly right now.",
+        content: [
+          "Listen to these clips in order and use the preceding tool results to identify the source and any labeled candidate ranges.",
+          ...labels,
+          "For auditions, compare the audible candidates for the requested role. For session or reference captures, use the stated listening question. Follow the original request when deciding whether to edit the session.",
+        ].join("\n"),
         audioAttachments: pendingAudio,
       });
     }

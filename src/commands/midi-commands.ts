@@ -1,4 +1,5 @@
 import { expandDrumPattern, type DrumPatternResult } from "../core/music/drums.js";
+import { compareMidiRegisters, transposeMidiOctaves } from "../core/music/register.js";
 import {
   beatsPerBar,
   CLIP_COLORS,
@@ -18,6 +19,7 @@ import {
   notesToSummary,
   readDrumPadMap,
   readDrumPadRoles,
+  readSiblingMidi,
 } from "../live/context-builder.js";
 import { captureSessionSnapshot } from "../live/mutations.js";
 import { runAgent, runTerminalGeneration, type AgentTool, type ToolDef } from "../providers/index.js";
@@ -348,6 +350,7 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
                 phrase_plan: { type: "string" },
                 slide_mode: { type: "boolean" },
                 allow_borrowed_chords: { type: "boolean" },
+                fit_register: { type: "boolean", description: "Enable whole-octave register fitting when the user leaves the register open and pitches play a tonal instrument." },
                 notes: (SET_NOTES_TOOL.function.parameters.properties as Record<string, unknown>).notes,
                 reasoning: { type: "string" },
               },
@@ -363,7 +366,7 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
               const duration = Math.max(bpb, Number(args.duration ?? bpb * 4));
               const clipName = String(args.clipName ?? "AI Clip");
               const rawNotes = (args.notes ?? []) as MidiNote[];
-              const { notes, report } = runMelodyValidators(rawNotes, {
+              let { notes, report } = runMelodyValidators(rawNotes, {
                 scaleMode: song.scaleMode,
                 scaleName: song.scaleName,
                 rootNote: song.rootNote,
@@ -375,11 +378,18 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
                 allowBorrowedChords: Boolean(args.allow_borrowed_chords),
                 maxOnsetsPerBar: role === "chords" ? 16 : role === "bass" ? 16 : 8,
               });
+              let octaveShift = 0;
+              if (args.fit_register === true && role !== "unknown" && !isDrumTrack(track)) {
+                const { siblingNotes } = readSiblingMidi(song, track.handleId, startTime, duration);
+                octaveShift = compareMidiRegisters(notes, role, siblingNotes)?.recommendedOctaveShift ?? 0;
+                if (octaveShift) notes = transposeMidiOctaves(notes, octaveShift) ?? notes;
+              }
               const clip = await track.createMidiClip!(startTime, duration);
               clip.name = clipName;
               clip.notes = notes;
               clip.color = clipColorForTrack(track.name, false);
-              return `Created "${clipName}" (${notes.length} notes, ${report}).`;
+              const registerReport = octaveShift ? `, shifted ${octaveShift > 0 ? "+" : ""}${octaveShift} octave(s)` : "";
+              return `Created "${clipName}" (${notes.length} notes, ${report}${registerReport}).`;
             },
           },
           ...makeDeviceAgentTools(track, (l) => update(l, 60)),
@@ -397,6 +407,7 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
               content: [
                 "You are a composer & sound designer agent inside Ableton Live.",
                 "If the track has 0 devices, insert an appropriate Live instrument first (Drift, Wavetable, Electric, or Operator), then add 1-3 genre-fitting Audio FX (e.g. EQ Eight, Auto Filter, Saturator, Chorus-Ensemble, Echo, Hybrid Reverb, Auto Pan, Utility) and dial key parameters so the track sounds mixed and alive rather than raw/dry.",
+                "Set fit_register on create_clip for a new bass, chord, or melody part when the register is open.",
                 MELODY_RULES,
                 scaleConstraint,
                 runtime.skills.select({ role, prompt }),

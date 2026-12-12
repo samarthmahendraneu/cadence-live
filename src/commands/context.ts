@@ -245,6 +245,7 @@ export const MELODY_RULES = [
   "2. CHORDS vs MELODY: Chords may stack simultaneous pitches at the same startTime; melodies use 3-7 rhythmic onsets per bar.",
   "3. DURATION VARIETY: Mix short rhythmic notes (0.25-0.5) with held landing notes (1-2 beats).",
   "4. VELOCITY HUMANIZATION: Vary velocities naturally (60-112); accent downbeats.",
+  "5. REGISTER: Compare the same part in neighboring octaves when the pitches are too low, too high, or crowd another part. Keep requested pitches, deliberate voicings, and fixed sample triggers.",
 ].join("\n");
 
 export const SET_DRUM_PATTERN_TOOL: ToolDef = {

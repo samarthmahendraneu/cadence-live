@@ -337,12 +337,14 @@ export class AbletonOscSidecar {
     query: string,
     category = "all",
     timeoutMs = 2500,
+    exact?: { trackName: string },
   ): Promise<{ ok: boolean; loadedName: string }> {
     const targetIdx = trackIndex === -1 ? -1 : Math.max(0, Math.round(trackIndex));
+    const address = exact ? "/cadence/browser/load_exact" : "/cadence/browser/load";
     const reply = await this.request(
-      "/cadence/browser/load",
-      [targetIdx, query, category],
-      "/cadence/browser/load",
+      address,
+      [targetIdx, query, category, ...(exact ? [exact.trackName] : [])],
+      address,
       timeoutMs,
     );
     return {

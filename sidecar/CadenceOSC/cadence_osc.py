@@ -169,8 +169,9 @@ class CadenceOSC(ControlSurface):
                 score += 8
         return score
 
-    def _search_browser_scored(self, roots, needle, category, max_depth=6, max_nodes=6000):
+    def _search_browser_scored(self, roots, needle, category, max_depth=6, max_nodes=6000, exact=False):
         tokens = self._tokenize(needle)
+        exact_name = re.sub(r"\.(adg|adv|aupreset|vstpreset)$", "", needle)
         best_item = None
         best_score = 0
         state = {"visited": 0}
@@ -183,7 +184,11 @@ class CadenceOSC(ControlSurface):
             raw_name = getattr(item, "name", "") or ""
             name_lower = raw_name.lower()
             if getattr(item, "is_loadable", False):
-                sc = self._score_browser_item(name_lower, parent_path, needle, tokens, category)
+                if exact:
+                    normalized_name = re.sub(r"\.(adg|adv|aupreset|vstpreset)$", "", name_lower.strip())
+                    sc = 108 if normalized_name == exact_name else 0
+                else:
+                    sc = self._score_browser_item(name_lower, parent_path, needle, tokens, category)
                 if sc > best_score:
                     best_score = sc
                     best_item = item
@@ -487,25 +492,33 @@ class CadenceOSC(ControlSurface):
             except Exception as exc:
                 self.log_message("[CadenceOSC] Arrangement automation error: %s\n%s" % (str(exc), traceback.format_exc()))
                 self._reply("/cadence/arrangement/set_automation", [0, 0, str(exc)])
-        elif addr == "/cadence/browser/load" and len(args) >= 2:
+        elif addr in ("/cadence/browser/load", "/cadence/browser/load_exact") and len(args) >= 2:
             try:
                 ti = int(args[0])
                 needle = str(args[1]).strip().lower()
                 category = str(args[2]).strip().lower() if len(args) >= 3 else "all"
-                if ti == -1:
-                    song.view.selected_track = song.master_track
-                elif 0 <= ti < len(song.tracks):
-                    song.view.selected_track = song.tracks[ti]
+                exact = addr == "/cadence/browser/load_exact"
+                target = song.master_track if ti == -1 else (song.tracks[ti] if 0 <= ti < len(song.tracks) else None)
+                if exact and (target is None or len(args) < 4 or target.name != str(args[3])):
+                    self._reply(addr, [0, ""])
+                    return
                 browser = self.application().browser
-                match = self._search_browser_scored(self._browser_roots(category), needle, category)
+                match = self._search_browser_scored(self._browser_roots(category), needle, category, exact=exact)
                 if match is not None:
-                    browser.load_item(match)
-                    self._reply("/cadence/browser/load", [1, match.name])
+                    previous_track = song.view.selected_track
+                    try:
+                        if target is not None:
+                            song.view.selected_track = target
+                        browser.load_item(match)
+                    finally:
+                        if exact:
+                            song.view.selected_track = previous_track
+                    self._reply(addr, [1, match.name])
                 else:
-                    self._reply("/cadence/browser/load", [0, ""])
+                    self._reply(addr, [0, ""])
             except Exception as exc:
                 self.log_message("[CadenceOSC] browser/load error: %s" % str(exc))
-                self._reply("/cadence/browser/load", [0, ""])
+                self._reply(addr, [0, ""])
         elif addr == "/cadence/browser/list":
             category = str(args[0]).strip().lower() if len(args) >= 1 else "plugins"
             needle = str(args[1]).strip().lower() if len(args) >= 2 else ""

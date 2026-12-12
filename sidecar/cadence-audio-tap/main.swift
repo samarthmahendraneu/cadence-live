@@ -169,33 +169,98 @@ func getProcessObjectList() -> [AudioObjectID] {
   return list
 }
 
-func findAbletonAudioProcessObject(targetHint: String) -> (AudioObjectID, pid_t)? {
-  let needle = targetHint.lowercased()
-  let objs = getProcessObjectList()
-  var matches: [(AudioObjectID, pid_t, Bool)] = []
-  for obj in objs {
-    let (_, pid) = getAudioObjectProperty(obj, selector: kAudioProcessPropertyPID, defaultVal: pid_t(0))
-    let bundle = getProcessBundleID(objectID: obj)?.lowercased() ?? ""
-    var matched = bundle.contains("com.ableton.live") || (!needle.isEmpty && bundle.contains(needle))
-    if !matched, pid > 0, let app = NSRunningApplication(processIdentifier: pid) {
-      let name = app.localizedName?.lowercased() ?? ""
-      let bid = app.bundleIdentifier?.lowercased() ?? ""
-      if bid.contains("com.ableton.live") || name == "live" || (!needle.isEmpty && name.contains(needle)) {
-        matched = true
-      }
+func appNeedles(for targetHint: String) -> [String] {
+  let raw = targetHint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  if raw.isEmpty || raw == "live" || raw == "ableton" || raw == "ableton live" || raw.contains("com.ableton.live") {
+    return ["com.ableton.live", "ableton live"]
+  }
+  switch raw {
+  case "chrome", "google chrome", "youtube":
+    return ["com.google.chrome", "google chrome"]
+  case "safari":
+    return ["com.apple.safari", "safari"]
+  case "arc":
+    return ["company.thebrowser.browser", "arc"]
+  case "brave", "brave browser":
+    return ["com.brave.browser", "brave"]
+  case "firefox":
+    return ["org.mozilla.firefox", "firefox"]
+  case "edge", "microsoft edge":
+    return ["com.microsoft.edgemac", "microsoft edge"]
+  case "spotify":
+    return ["com.spotify.client", "spotify"]
+  case "music", "apple music":
+    return ["com.apple.music", "music"]
+  case "tidal":
+    return ["com.tidal.desktop", "tidal"]
+  default:
+    return [raw]
+  }
+}
+
+func isAbletonProcess(bundle: String, localizedName: String) -> Bool {
+  return bundle.contains("com.ableton.live") || localizedName == "live" || localizedName.hasPrefix("ableton live")
+}
+
+private let appIDsWithHelpers = [
+  "com.google.chrome",
+  "com.google.chrome.beta",
+  "com.google.chrome.canary",
+  "company.thebrowser.browser",
+  "com.brave.browser",
+  "org.mozilla.firefox",
+  "com.microsoft.edgemac",
+  "com.spotify.client",
+]
+
+private struct AudioProcess {
+  let id: AudioObjectID
+  let pid: pid_t
+  let bundle: String
+  let localizedName: String
+  let isRunningOutput: Bool
+
+  var isAbleton: Bool {
+    isAbletonProcess(bundle: bundle, localizedName: localizedName)
+  }
+
+  var appID: String {
+    // Group known helpers with the app that owns them. Shared WebKit workers
+    // have no such association and cannot be assumed to belong to Safari.
+    if let owner = appIDsWithHelpers.first(where: {
+      bundle == "\($0).helper" || bundle.hasPrefix("\($0).helper.")
+    }) {
+      return owner
     }
-    if matched {
-      let (_, runningOut) = getAudioObjectProperty(obj, selector: kAudioProcessPropertyIsRunningOutput, defaultVal: UInt32(0))
-      matches.append((obj, pid, runningOut != 0))
+    if !bundle.isEmpty { return bundle }
+    return pid > 0 ? "pid:\(pid)" : "audio-object:\(id)"
+  }
+
+  func matches(_ hint: String) -> Bool {
+    if hint.isEmpty || hint == "live" || hint == "ableton" || hint == "ableton live" || hint.hasPrefix("com.ableton.live") {
+      return isAbleton
+    }
+    return appNeedles(for: hint).contains { needle in
+      bundle == needle || appID == needle || localizedName == needle
     }
   }
-  if let active = matches.first(where: { $0.2 }) {
-    return (active.0, active.1)
+}
+
+private func readAudioProcesses() -> [AudioProcess] {
+  getProcessObjectList().map { id in
+    let (_, pid) = getAudioObjectProperty(id, selector: kAudioProcessPropertyPID, defaultVal: pid_t(0))
+    let (_, runningOut) = getAudioObjectProperty(id, selector: kAudioProcessPropertyIsRunningOutput, defaultVal: UInt32(0))
+    let app = pid > 0 ? NSRunningApplication(processIdentifier: pid) : nil
+    let reportedBundle = getProcessBundleID(objectID: id) ?? ""
+    let bundle = reportedBundle.isEmpty ? (app?.bundleIdentifier ?? "") : reportedBundle
+    return AudioProcess(
+      id: id,
+      pid: pid,
+      bundle: bundle.lowercased(),
+      localizedName: app?.localizedName?.lowercased() ?? "",
+      isRunningOutput: runningOut != 0
+    )
   }
-  if let first = matches.first {
-    return (first.0, first.1)
-  }
-  return nil
 }
 
 func getDefaultOutputDeviceUID() -> String? {
@@ -223,21 +288,47 @@ final class CoreAudioTapRecorder {
   private var ioProcID: AudioDeviceIOProcID?
   private var writer: WavFileWriter?
 
-  func record(outPath: String, durationSec: Double, processHint: String, globalFallback: Bool, globalOnly: Bool) throws -> (mode: String, sampleRate: UInt32, channels: UInt16) {
+  func record(outPath: String, durationSec: Double, processHint: String, excludeHint: String, globalOnly: Bool) throws -> (mode: String, sampleRate: UInt32, channels: UInt16) {
     let desc: CATapDescription
     let modeLabel: String
+    let lowerHint = processHint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let lowerExclude = excludeHint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let processes = readAudioProcesses()
+    let excludeAbleton = lowerHint == "system" || lowerHint == "auto"
+    let excluded = Set(processes.filter { process in
+      (excludeAbleton && process.isAbleton) || (!lowerExclude.isEmpty && process.matches(lowerExclude))
+    }.map(\.id))
 
-    if globalOnly {
-      desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
-      modeLabel = "global_tap"
-    } else if let (procObj, pid) = findAbletonAudioProcessObject(targetHint: processHint) {
-      desc = CATapDescription(stereoMixdownOfProcesses: [procObj])
-      modeLabel = "process_tap(pid=\(pid))"
-    } else if globalFallback {
-      desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
-      modeLabel = "global_tap"
+    if globalOnly || lowerHint == "system" {
+      desc = CATapDescription(stereoGlobalTapButExcludeProcesses: Array(excluded))
+      modeLabel = lowerHint == "system" || !lowerExclude.isEmpty
+        ? "reference_system_tap(excluding=\(excluded.count))"
+        : "global_tap"
     } else {
-      throw TapError.message("Ableton Live audio process not found (start Ableton Live or pass --global)")
+      let inputs = processes.filter { !excluded.contains($0.id) }
+      let automatic = lowerHint == "auto"
+      let matches = automatic ? inputs.filter(\.isRunningOutput) : inputs.filter { $0.matches(lowerHint) }
+      let active = matches.filter(\.isRunningOutput)
+      let chosen = active.isEmpty ? matches : active
+      guard let first = chosen.first else {
+        if automatic {
+          throw TapError.message("No active reference app found. Play audio in a reference app or choose an app by name.")
+        }
+        throw TapError.message("Audio process '\(processHint)' not found or excluded. Start the requested app and try again.")
+      }
+      let referenceApp = automatic || !lowerExclude.isEmpty
+      if referenceApp && chosen.contains(where: { $0.appID != first.appID }) {
+        throw TapError.message("Multiple reference audio apps matched. Choose one app by name or pause all but the reference app.")
+      }
+
+      desc = CATapDescription(stereoMixdownOfProcesses: chosen.map(\.id))
+      if referenceApp {
+        modeLabel = "reference_single_app_tap(procs=\(chosen.count))"
+      } else if chosen.count == 1 {
+        modeLabel = "process_tap(pid=\(first.pid))"
+      } else {
+        modeLabel = "process_tap(procs=\(chosen.count))"
+      }
     }
 
     desc.uuid = UUID()
@@ -355,12 +446,12 @@ final class CoreAudioTapRecorder {
 
 // MARK: - CLI Entrypoint
 
-func parseArgs() -> (out: String, meta: String, duration: Double, processHint: String, globalFallback: Bool, globalOnly: Bool) {
+func parseArgs() -> (out: String, meta: String, duration: Double, processHint: String, excludeHint: String, globalOnly: Bool) {
   var out = ""
   var meta = ""
   var duration = 8.0
   var processHint = "Live"
-  var globalFallback = true
+  var excludeHint = ""
   var globalOnly = false
 
   let args = CommandLine.arguments
@@ -373,10 +464,13 @@ func parseArgs() -> (out: String, meta: String, duration: Double, processHint: S
       if i + 1 < args.count { meta = args[i + 1]; i += 1 }
     case "--duration":
       if i + 1 < args.count { duration = Double(args[i + 1]) ?? 8.0; i += 1 }
-    case "--process":
+    case "--process", "--app":
       if i + 1 < args.count { processHint = args[i + 1]; i += 1 }
+    case "--exclude":
+      if i + 1 < args.count { excludeHint = args[i + 1]; i += 1 }
     case "--no-global":
-      globalFallback = false
+      // Backward-compatible flag. Process-scoped requests already fail closed.
+      break
     case "--global-only":
       globalOnly = true
     default:
@@ -384,17 +478,18 @@ func parseArgs() -> (out: String, meta: String, duration: Double, processHint: S
     }
     i += 1
   }
-  return (out, meta, duration, processHint, globalFallback, globalOnly)
+  return (out, meta, duration, processHint, excludeHint, globalOnly)
 }
 
-func writeMeta(_ path: String, _ json: String) {
-  guard !path.isEmpty else { return }
-  try? json.write(toFile: path, atomically: true, encoding: .utf8)
+func encodeMeta(_ result: [String: Any], at path: String) -> String {
+  let data = (try? JSONSerialization.data(withJSONObject: result)) ?? Data()
+  if !path.isEmpty { try? data.write(to: URL(fileURLWithPath: path), options: .atomic) }
+  return String(decoding: data, as: UTF8.self)
 }
 
 let opts = parseArgs()
 if opts.out.isEmpty {
-  fputs("Usage: cadence-audio-tap --out <output.wav> [--meta <result.json>] [--duration 8] [--process Live] [--no-global] [--global-only]\n", stderr)
+  fputs("Usage: cadence-audio-tap --out <output.wav> [--meta <result.json>] [--duration 8] [--process Live | --app Chrome|Safari|Spotify|auto|system] [--exclude Live] [--no-global] [--global-only]\n", stderr)
   exit(2)
 }
 
@@ -409,15 +504,18 @@ do {
     outPath: opts.out,
     durationSec: opts.duration,
     processHint: opts.processHint,
-    globalFallback: opts.globalFallback,
+    excludeHint: opts.excludeHint,
     globalOnly: opts.globalOnly
   )
-  let json = "{\"ok\":true,\"mode\":\"\(res.mode)\",\"sampleRate\":\(res.sampleRate),\"channels\":\(res.channels),\"out\":\"\(opts.out.replacingOccurrences(of: "\"", with: "\\\""))\"}"
-  writeMeta(opts.meta, json)
-  print(json)
+  print(encodeMeta([
+    "ok": true,
+    "mode": res.mode,
+    "sampleRate": res.sampleRate,
+    "channels": res.channels,
+    "out": opts.out,
+  ], at: opts.meta))
 } catch {
-  let errMsg = "\(error)".replacingOccurrences(of: "\"", with: "\\\"")
-  writeMeta(opts.meta, "{\"ok\":false,\"error\":\"\(errMsg)\"}")
+  _ = encodeMeta(["ok": false, "error": String(describing: error)], at: opts.meta)
   fputs("cadence-audio-tap error: \(error)\n", stderr)
   exit(1)
 }

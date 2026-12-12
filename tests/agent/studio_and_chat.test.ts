@@ -161,8 +161,45 @@ test("v2 Web Studio, REST chat/diff/AB/MIDI routes, and built cadence CLI v2 com
     assert.match(html, /connPopover/);
     assert.match(html, /Ableton Live 12/);
     assert.match(html, /checkConnectionHealth/);
+    assert.match(html, /tokenMeterBtn/);
+    assert.match(html, /tokenPopover/);
+    assert.match(html, /renderTokenMeter/);
     assert.equal(html.includes(cfg.bridgeAdminToken), false);
     assert.equal(html.includes(cfg.bridgeReadOnlyToken), false);
+
+    // 1a. Interactive Arrangement markup & controls
+    assert.match(html, /id="arrZoomFit"/);
+    assert.match(html, /id="arrZoomWide"/);
+    assert.match(html, /arr-zoom-seg/);
+    assert.match(html, /id="arrToggleBtn"/);
+    for (const cls of [
+      "arr-cue-flag",
+      "arr-section-guide",
+      "arr-range-veil",
+      "arr-range-brace",
+      "arr-bar-zone",
+      "arr-lane-head",
+      "arr-lane-device",
+      "arr-ms-btn",
+      "arr-focus-strip",
+      "arr-playhead-cap",
+    ]) {
+      assert.ok(html.includes(cls), `studio is missing .${cls}`);
+    }
+    assert.match(html, /buildAudioWaveformSvg/);
+    assert.match(html, /\/state"/);
+    assert.match(html, /▶ Play/);
+    assert.match(html, /🎧 Listen/);
+    assert.match(html, /✦ Prompt range/);
+    assert.match(html, /✦ Edit clip/);
+    assert.match(html, /Export \.mid/);
+    assert.match(html, /listen_to_audio/);
+    assert.match(html, /--arr-cycle-dur/);
+    assert.equal(/arrPlayhead 12s/.test(html), false);
+    assert.equal(/TODO|FIXME|PLACEHOLDER/.test(html), false);
+    const inlineScripts = [...html.matchAll(/<script(?![^>]*src)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+    assert.ok(inlineScripts.length > 0);
+    for (const src of inlineScripts) assert.doesNotThrow(() => new Function(src));
 
     // 1b. Tracks endpoint returns lightweight real MIDI noteCount + notesPreview for Arrangement Preview
     const tracksRes = await fetch(`${url}/api/v1/tracks`, {
@@ -177,6 +214,10 @@ test("v2 Web Studio, REST chat/diff/AB/MIDI routes, and built cadence CLI v2 com
     assert.equal(typeof midiClip.noteCount, "number");
     assert.ok(Array.isArray(midiClip.notesPreview));
     assert.ok((midiClip.notesPreview?.length ?? 0) > 0);
+    assert.ok((midiClip.notesPreview?.length ?? 0) <= 120);
+    const firstTuple = midiClip.notesPreview![0] as number[];
+    assert.equal(firstTuple.length, 4);
+    assert.ok(firstTuple[3]! >= 1 && firstTuple[3]! <= 127);
 
     // 2. Read-only token can read Studio endpoints and run Plan chat, but is blocked from Execute & A/B
     const roChatDeny = await fetch(`${url}/api/v1/chat`, {
@@ -383,6 +424,8 @@ test("POST /api/v1/chat/stream emits live SSE steps, reasoning, session_update, 
     const raw = await res.text();
     assert.match(raw, /event: thinking/);
     assert.match(raw, /event: reasoning/);
+    assert.match(raw, /event: usage/);
+    assert.match(raw, /"totalTokens":45/);
     assert.match(raw, /Creating a dedicated Sub Bass track/);
     assert.match(raw, /event: tool_start/);
     assert.match(raw, /Creating MIDI track \\"Sub Bass\\"/);

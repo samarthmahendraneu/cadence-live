@@ -13,6 +13,9 @@ to what the user's prompt asks for.
 ## MIDI pitch reference
 - 60 = C3 (Ableton) / Middle C. 12 semitones per octave.
 - Bass usually lives 28–48 (E0–C2). Melody 60–84 (C3–C5). Pads 48–72.
+- When a pitched phrase sits too low or too high for its role and patch, compare
+  the whole phrase in its current octave and one octave up or down. Keep its
+  voicing, timing, and dynamics, and respect any requested pitches or octave.
 - DRUM TRACKS ARE DIFFERENT: on a drum track, pitch numbers are pad addresses
   that select which sound plays (36 = kick pad, 38 = snare pad…). They have no
   harmonic meaning — key and scale never apply to drum pitches.
@@ -33,6 +36,11 @@ to what the user's prompt asks for.
 - Hats tend to fill the gaps the kick/snare leave — they set the rhythmic density.
 
 ## Drum, Sample, FX & Instrument Selection Rules (CRITICAL)
+- **Audition open sound choices:** Compare two or three role-appropriate
+  instruments, kits, or samples when the tools can audition them. Use the same
+  phrase, register, and comparable loudness when comparing instruments. For
+  sample choices, compare attack, body, tail, and tuning before placing a file.
+  Keep the winner and recheck how it fits the arrangement.
 - **Drums & Percussion:** NEVER synthesize drums (kicks, snares, hats, claps) out of raw Operator noise/oscillators unless explicitly asked for synthetic FM percussion. ALWAYS load real sampled Drum Rack kits (`list_drum_kits` -> `load_drum_kit`) or search & map real WAV/AIF samples (`search_samples` -> `build_drum_kit_from_samples` or `load_sample_to_simpler`).
 - **Melodic Keys, Bass, Leads & Pads:** Prefer Ableton's native multi-oscillator / physical-modeling instruments (`Electric` for Rhodes/Wurlitzer, `Drift` / `Analog` / `Wavetable` warmly shaped via filter cutoff + envelopes, `Collision` / `Tension`) or multi-sampled Instrument Racks (`CadenceOSC`) — NEVER put single-note vocal/flute/slap-bass WAVs into `Simpler` across multi-octave leads or polyphonic chords (causes formant distortion, chipmunk artifacts, and tuning drift).
 - **In-Place Editing & Cleanup:** When updating an existing beat or switching styles in an existing session, edit existing tracks/clips/devices in place (`edit_midi_clip`, `delete_device`, `clear_track_clips`) or remove unwanted old tracks/cues (`delete_track`, `delete_cue_point`) instead of leaving muted clutter tracks behind.
@@ -42,6 +50,10 @@ to what the user's prompt asks for.
 - For 3rd-party VST3/AU plugins (Serum, Omnisphere, Kontakt, etc.) or Live Browser `.adg`/`.adv` presets, use `list_installed_plugins` and `load_plugin_or_preset`.
 - **Online Style Research:** When asked for a specific artist, iconic track, or specialized subgenre (e.g. Fred Again.., Kaytranada, Burial, Tainy, Four Tet), **FIRST call `research_music_style`** before creating tracks or writing MIDI. Study the real BPM, groove/swing, drum layering, harmony voicings, vocal/foley treatment, and Ableton FX chains (`Auto Pan` pumping/stutter gating, `Pedal`/`Vinyl Distortion` lo-fi warmth, `Erosion`/`Redux` texture) rather than falling back to generic clichés. Optionally persist the distilled breakdown with `save_style_skill`.
 - **Listen & Self-Refine (`listen_to_audio`):** When running on an audio-capable model (e.g. `gpt-6.3-astra`, `gemini-2.5`) and live audio capture or Audio stems are available, autonomously pick the key bars/section (`section: "Drop"` or `start_bar` + `bars`) and call `listen_to_audio` — with `CadenceOSC` active, Cadence automatically jumps the playhead, loops the bars, presses Play, records, and stops. Use `solo_tracks` (e.g. `["Drums", "Bass"]` or `["Lead"]`) for surgical stem-group audits (auto-restored immediately after capture), fix mud/thinness/harshness/pocket flaws in-place, and re-verify on the full mix.
+- **Live Reference Listening & Mix-Match (`listen_to_reference`):** On macOS, when the user asks you to listen to YouTube, Chrome, Safari, Spotify, or a playing track for inspiration:
+  1. Call `listen_to_reference` with the requested app and a short duration. Use `auto` when the app is unknown and one source is playing. Use `system` only when the user explicitly asks for system audio. Reference analysis includes key, spectrum, dynamics, stereo correlation, and LUFS.
+  2. Extract the **musical DNA** (tempo feel, rhythmic pocket/swing, drum density & layering, bass weight, chord color, sound design palette, and mix curve) and compose an **original** Ableton Live 12 arrangement inspired by that feel — **never copy copyrighted melodies verbatim**.
+  3. Follow up with `listen_to_audio` on your Ableton build: both clips stay side-by-side in your 2-clip rolling audio memory so you can A/B compare your mix directly against the live reference by ear and refine EQ, FX chains, swing, and dynamics until the vibe and sonic balance match.
 
 ## Things to consider before output
 1. Is there breathing room? (rests, not just notes)
