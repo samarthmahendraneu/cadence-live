@@ -2,7 +2,7 @@ import * as http from "node:http";
 import type * as net from "node:net";
 import * as path from "node:path";
 import { URL } from "node:url";
-import type { CadenceSessionAgent } from "../agent/session-agent.js";
+import { CadenceSessionAgent, type AgentMode } from "../agent/session-agent.js";
 import { FxChainStore } from "../core/chains/store.js";
 import {
   validateBridgeBindPolicy,
@@ -295,6 +295,19 @@ export class CadenceBridgeServer {
       return;
     }
 
+    // 5b. Streaming Chat SSE endpoint (live intermediate steps, reasoning & optional Ableton Live HUD)
+    if (method === "POST" && url.pathname === "/api/v1/chat/stream") {
+      await this.handleChatStream(
+        req,
+        res,
+        (parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)
+          ? parsedBody
+          : {}) as Record<string, unknown>,
+        scope,
+      );
+      return;
+    }
+
     // 6. REST API v1 endpoints
     if (url.pathname.startsWith("/api/v1/")) {
       const result = await handleRestRequest({
@@ -332,6 +345,126 @@ export class CadenceBridgeServer {
     }
 
     this.sendJson(res, req, 404, { error: "Not found" });
+  }
+
+  private getOrCreateAgent(sessionId: string): CadenceSessionAgent {
+    let agent = this.agents.get(sessionId);
+    if (!agent) {
+      if (this.agents.size >= 32) {
+        const oldestKey = this.agents.keys().next().value;
+        if (oldestKey) this.agents.delete(oldestKey);
+      }
+      agent = new CadenceSessionAgent({
+        host: this.host,
+        snapshots: this.snapshots,
+        skills: this.skills,
+        chains: this.chains,
+        osc: this.osc,
+        storageDir: this.storageDir,
+        getConfig: () => this.config,
+        providerOverride: this.providerOverride,
+        abState: this.abState,
+      });
+      this.agents.set(sessionId, agent);
+    }
+    return agent;
+  }
+
+  private async handleChatStream(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    body: Record<string, unknown>,
+    scope: AuthScope,
+  ): Promise<void> {
+    const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+    if (!prompt) {
+      this.sendJson(res, req, 400, { error: "prompt is required" });
+      return;
+    }
+    const reqMode: AgentMode = body.mode === "plan" || scope === "readonly" ? "plan" : "execute";
+    if (body.mode === "execute" && scope !== "admin") {
+      this.sendJson(res, req, 403, { error: "Read-only token may only run chat in mode='plan'" });
+      return;
+    }
+
+    const sessionId =
+      typeof body.sessionId === "string" && body.sessionId.trim()
+        ? body.sessionId.trim().slice(0, 64)
+        : "default";
+    const showInLiveHud = Boolean(body.showInLiveHud);
+
+    req.socket.setTimeout(0);
+    res.setTimeout(0);
+    res.writeHead(200, {
+      ...this.corsHeaders(req),
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-store",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+
+    let closed = false;
+    const sendSse = (event: string, data: unknown): void => {
+      if (closed || res.writableEnded) return;
+      const payload = JSON.stringify(data, (_k, v) => (typeof v === "bigint" ? Number(v) : v));
+      res.write(`event: ${event}\ndata: ${payload}\n\n`);
+    };
+
+    const controller = new AbortController();
+    const onClose = () => {
+      closed = true;
+      controller.abort();
+    };
+    req.on("close", onClose);
+
+    const heartbeat = setInterval(() => {
+      if (!closed && !res.writableEnded) res.write(": heartbeat\n\n");
+    }, 12_000);
+
+    try {
+      const agent = this.getOrCreateAgent(sessionId);
+      const executeTurn = (liveUpdate?: (text: string, pct?: number) => Promise<void>) =>
+        agent.runTurn({
+          prompt,
+          mode: reqMode,
+          scope,
+          signal: controller.signal,
+          onEvent: (ev) => {
+            sendSse(ev.type, ev);
+            if (liveUpdate && (ev.type === "thinking" || ev.type === "tool_start" || ev.type === "reasoning")) {
+              const hudText =
+                ev.type === "reasoning"
+                  ? `Cadence: ${ev.label.slice(0, 96)}`
+                  : `Cadence: ${ev.label}`;
+              void liveUpdate(hudText, ev.progressPct);
+            }
+          },
+        });
+
+      const turnResult = showInLiveHud
+        ? await this.host.ui.withinProgressDialog(
+            reqMode === "plan" ? "Cadence — Planning session…" : "Cadence — Working in Live…",
+            { progress: 5 },
+            async (update, liveSignal) => {
+              const onLiveAbort = () => controller.abort();
+              liveSignal.addEventListener("abort", onLiveAbort, { once: true });
+              try {
+                return await executeTurn(update);
+              } finally {
+                liveSignal.removeEventListener("abort", onLiveAbort);
+              }
+            },
+          )
+        : await executeTurn();
+
+      sendSse("result", { sessionId, ...(turnResult as object) });
+    } catch (err) {
+      sendSse("error", { error: (err as Error).message });
+    } finally {
+      clearInterval(heartbeat);
+      req.removeListener("close", onClose);
+      if (!res.writableEnded) res.end();
+    }
   }
 
   private sendJson(

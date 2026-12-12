@@ -200,7 +200,7 @@ export async function askPromptDialog(
       draft,
     });
 
-    const raw = await runtime.host.ui.showModalDialog(safeDataHtmlUrl(html), 480, 356);
+    const raw = await runtime.host.ui.showModalDialog(safeDataHtmlUrl(html), 520, 380);
     const parsed = safeParseModalJson<{ prompt?: string | null; openSettings?: boolean; draft?: string }>(raw);
     if (!parsed) return null;
     if (parsed.openSettings) {

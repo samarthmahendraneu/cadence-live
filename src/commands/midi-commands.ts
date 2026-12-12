@@ -224,14 +224,11 @@ export async function generateClipCommand(runtime: CommandRuntime, arg: unknown)
   const sig = getSongTimeSignature(song);
   const bpb = beatsPerBar(sig);
 
-  const devCount = track.devices.length;
   const prompt = await askPromptDialog(runtime, {
     title: "Generate",
-    subtitle: `${track.name} · ${song.tempo.toFixed(0)} BPM · ${sig.numerator}/${sig.denominator} · ${devCount} ${devCount === 1 ? "device" : "devices"}`,
+    subtitle: `${track.name} · ${song.tempo.toFixed(0)} BPM · ${sig.numerator}/${sig.denominator}`,
     submitLabel: "Generate",
-    placeholder: isDrumTrack(track)
-      ? "Describe the groove, swing, drum feel, or fills…"
-      : "Describe the groove, melody, chords, or bassline…",
+    placeholder: "Describe the sound you're imagining…",
     hints: isDrumTrack(track)
       ? [
           { label: "Boom-bap groove", prompt: "Boom bap groove, heavy kick" },
@@ -444,12 +441,12 @@ export async function generateTakesCommand(runtime: CommandRuntime, arg: unknown
 
   const prompt = await askPromptDialog(runtime, {
     title: "Generate 3 takes",
-    subtitle: `${track.name} · ${duration} beats · Ableton Take Lanes`,
+    subtitle: `${track.name} · ${duration} beats · ${song.tempo.toFixed(0)} BPM`,
     submitLabel: "Generate 3 takes",
-    placeholder: "Describe the groove, melody, or harmony…",
+    placeholder: "Describe the sound you're imagining…",
     hints: [
       { label: "Melodic variations", prompt: "3 distinct melodic variations (simple, syncopated, soaring)" },
-      { label: "Groove variations", prompt: "3 groove variations (laid-back, busy, minimal)" },
+      { label: "Groove", prompt: "3 groove variations (laid-back, busy, minimal)" },
       { label: "Chord inversions", prompt: "3 chord voicing inversions" },
     ],
     openSettingsHandler: () => settingsCommand(runtime),

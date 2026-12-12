@@ -107,8 +107,12 @@ test("v2 AbletonOscSidecar fails closed when disabled and talks UDP to mock Live
     assert.equal(browserRes.ok, true);
     assert.equal(browserRes.loadedName, "Drift Pad");
 
+    sidecar.showStatusMessage("Cadence: Writing drums");
+    await new Promise((r) => setTimeout(r, 40));
+
     assert.ok(received.some((m) => m.address === "/live/song/start_playing"));
     assert.ok(received.some((m) => m.address === "/live/clip_slot/fire" && m.args[1] === 2));
+    assert.ok(received.some((m) => m.address === "/cadence/show_message" && m.args[0] === "Cadence: Writing drums"));
   } finally {
     sidecar.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));

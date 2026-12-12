@@ -51,6 +51,7 @@ export interface ChatCompletionRequest {
 export interface ChatCompletionResponse {
   message: {
     content: string | null;
+    reasoning?: string;
     tool_calls?: ToolCall[];
   };
   usage?: TokenUsage;

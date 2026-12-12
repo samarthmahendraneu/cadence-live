@@ -18,6 +18,12 @@ export interface AgentTool {
   handler: (args: Record<string, unknown>) => Promise<AgentToolOutput>;
 }
 
+export type AgentStepEvent =
+  | { type: "step_start"; step: number; maxIterations: number }
+  | { type: "reasoning"; step: number; text: string }
+  | { type: "tool_start"; step: number; toolName: string; args: Record<string, unknown> }
+  | { type: "tool_end"; step: number; toolName: string; ok: boolean; durationMs: number; summary: string };
+
 export interface AgentRunResult {
   summary: string | null;
   steps: number;
@@ -53,6 +59,7 @@ export async function runAgent(opts: {
   maxIterations?: number;
   requireFirstTool?: boolean;
   onProgress?: (label: string) => void;
+  onEvent?: (ev: AgentStepEvent) => void;
   signal?: AbortSignal;
 }): Promise<AgentRunResult> {
   const messages: ChatMessage[] = [...opts.messages];
@@ -64,6 +71,9 @@ export async function runAgent(opts: {
     if (opts.signal?.aborted) {
       return { summary: null, steps: iter, usage, aborted: true, hitIterationLimit: false, maxIterations };
     }
+
+    const stepNum = iter + 1;
+    opts.onEvent?.({ type: "step_start", step: stepNum, maxIterations });
 
     const tool_choice = iter === 0 && (opts.requireFirstTool ?? true) ? "required" : "auto";
     let response;
@@ -83,6 +93,13 @@ export async function runAgent(opts: {
     addUsage(usage, response.usage);
 
     const calls = response.message.tool_calls ?? [];
+    const reasoningSnippet =
+      response.message.reasoning?.trim() ||
+      (calls.length > 0 && response.message.content ? response.message.content.trim() : "");
+    if (reasoningSnippet) {
+      opts.onEvent?.({ type: "reasoning", step: stepNum, text: reasoningSnippet.slice(0, 600) });
+    }
+
     if (calls.length === 0) {
       return {
         summary: response.message.content ?? null,
@@ -108,7 +125,9 @@ export async function runAgent(opts: {
       }
 
       const tool = opts.tools.find((t) => t.def.function.name === call.function.name);
+      const t0 = performance.now();
       let content: string;
+      let ok = false;
       if (!tool) {
         content = `Unknown tool "${call.function.name}". Available: ${defs.map((d) => d.function.name).join(", ")}`;
       } else {
@@ -116,6 +135,7 @@ export async function runAgent(opts: {
         if (!parsed.ok) {
           content = `Tool argument error for "${call.function.name}": ${parsed.error}. Retry with valid JSON.`;
         } else {
+          opts.onEvent?.({ type: "tool_start", step: stepNum, toolName: call.function.name, args: parsed.value });
           try {
             opts.onProgress?.(`Running ${call.function.name}…`);
             const rawOut = await tool.handler(parsed.value);
@@ -127,11 +147,22 @@ export async function runAgent(opts: {
                 pendingAudio.push(...rawOut.audioAttachments);
               }
             }
+            ok = true;
           } catch (err) {
             content = `Tool "${call.function.name}" failed: ${(err as Error).message}`;
           }
         }
       }
+
+      const durationMs = Number((performance.now() - t0).toFixed(2));
+      opts.onEvent?.({
+        type: "tool_end",
+        step: stepNum,
+        toolName: call.function.name,
+        ok,
+        durationMs,
+        summary: content.length > 160 ? `${content.slice(0, 157)}…` : content,
+      });
 
       messages.push({
         role: "tool",

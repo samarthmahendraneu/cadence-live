@@ -68,6 +68,7 @@ interface OpenAiRawResponse {
   choices?: Array<{
     message?: {
       content?: string | null;
+      reasoning_content?: string | null;
       tool_calls?: ToolCall[];
     };
   }>;
@@ -88,6 +89,7 @@ interface OpenAiResponsesRaw {
     name?: string;
     arguments?: string;
     content?: Array<{ type?: string; text?: string }>;
+    summary?: Array<{ type?: string; text?: string }>;
   }>;
   usage?: {
     input_tokens?: number;
@@ -189,10 +191,17 @@ export class OpenAICompatProvider implements LLMProvider {
     });
 
     const textParts: string[] = [];
+    const reasoningParts: string[] = [];
     const toolCalls: ToolCall[] = [];
 
     for (const item of data.output ?? []) {
-      if (item.type === "message") {
+      if (item.type === "reasoning") {
+        for (const s of item.summary ?? []) {
+          if (typeof s.text === "string" && s.text.trim()) {
+            reasoningParts.push(s.text.trim());
+          }
+        }
+      } else if (item.type === "message") {
         for (const c of item.content ?? []) {
           if (typeof c.text === "string" && c.text) {
             textParts.push(c.text);
@@ -212,6 +221,10 @@ export class OpenAICompatProvider implements LLMProvider {
 
     const joined = textParts.join("\n").trim();
     const content = joined || data.output_text || null;
+    if (toolCalls.length > 0 && joined) {
+      reasoningParts.push(joined);
+    }
+    const reasoning = reasoningParts.join("\n").trim() || undefined;
     if (!content && toolCalls.length === 0) {
       throw new Error(`Provider "${this.id}" returned empty /responses output`);
     }
@@ -220,6 +233,7 @@ export class OpenAICompatProvider implements LLMProvider {
       model: data.model ?? this.model,
       message: {
         content,
+        ...(reasoning ? { reasoning } : {}),
         ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
       },
       usage: data.usage
@@ -295,10 +309,16 @@ export class OpenAICompatProvider implements LLMProvider {
       throw new Error(`Provider "${this.id}" returned no completion choices`);
     }
 
+    const reasoningText =
+      typeof choice.reasoning_content === "string" && choice.reasoning_content.trim()
+        ? choice.reasoning_content.trim()
+        : undefined;
+
     return {
       model: data.model ?? this.model,
       message: {
         content: choice.content ?? null,
+        ...(reasoningText ? { reasoning: reasoningText } : {}),
         tool_calls: choice.tool_calls,
       },
       usage: data.usage

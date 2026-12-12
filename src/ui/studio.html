@@ -3,36 +3,30 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Cadence Web Studio — Ableton Live 12 AI Director</title>
+  <title>Cadence Web Studio</title>
   <style>
     :root {
-      --bg:             #131416;
-      --panel:          #191B1E;
-      --panel-2:        #212429;
-      --panel-hover:    #282C32;
-      --input-bg:       #15171A;
-      --border:         rgba(255, 255, 255, 0.08);
-      --border-strong:  rgba(255, 255, 255, 0.15);
-      --text:           #EEF0F4;
-      --text-soft:      #CED3DC;
-      --muted:          #A9AFB9;
-      --accent:         #F5A547;
-      --accent-hover:   #F8B563;
-      --accent-soft:    rgba(245, 165, 71, 0.14);
-      --accent-text:    #14110D;
-      --ok:             #4FD18B;
-      --ok-soft:        rgba(79, 209, 139, 0.13);
-      --warn:           #F5A547;
-      --warn-soft:      rgba(245, 165, 71, 0.14);
-      --info:           #7CB3FF;
-      --info-soft:      rgba(124, 179, 255, 0.13);
-      --danger:         #F47067;
-      --danger-soft:    rgba(244, 112, 103, 0.13);
+      --bg:             #101011;
+      --surface:        #171719;
+      --elevated:       #202023;
+      --elevated-hov:   #27272B;
+      --input:          #131315;
+      --border:         #2C2C30;
+      --border-subtle:  #232327;
+      --text:           #F2F2F3;
+      --text-sec:       #A1A1AA;
+      --accent:         #FF9854;
+      --accent-hov:     #FFA76B;
+      --accent-tint:    rgba(255, 152, 84, 0.09);
+      --accent-text:    #101011;
+      --success:        #74C69D;
+      --danger:         #E87A72;
+      --info:           #8AB4E8;
       --radius-sm:      6px;
       --radius-md:      8px;
-      --radius-lg:      10px;
       --ease:           140ms ease;
-      --font:           -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+      --ease-out:       160ms cubic-bezier(0.16, 1, 0.3, 1);
+      --font:           "Geist", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       --mono:           ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     }
 
@@ -45,21 +39,21 @@
       background: var(--bg);
       color: var(--text);
       font-family: var(--font);
-      font-size: 13px;
-      line-height: 1.45;
+      font-size: 13.5px;
+      line-height: 1.5;
       overflow: hidden;
       -webkit-font-smoothing: antialiased;
     }
 
-    /* ── Top Toolbar ──────────────────────────────────────────────────────── */
+    /* ── Top Bar ──────────────────────────────────────────────────────────── */
     .topbar {
       height: 48px;
-      background: var(--panel);
-      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border-subtle);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 0 14px;
+      padding: 0 16px;
       gap: 12px;
       position: relative;
       z-index: 20;
@@ -68,7 +62,7 @@
     .brand-group {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 14px;
       min-width: 0;
     }
 
@@ -76,46 +70,35 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      font-weight: 600;
-      font-size: 13.5px;
-      letter-spacing: -0.01em;
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: -0.015em;
+      color: var(--text);
       white-space: nowrap;
     }
 
     .brand-mark {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 2px;
       background: var(--accent);
       flex-shrink: 0;
     }
 
-    .session-meta {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      min-width: 0;
-    }
-
     .tempo-readout {
       font-family: var(--mono);
-      font-size: 11.5px;
-      color: var(--text-soft);
-      padding: 3px 8px;
-      border-radius: var(--radius-sm);
-      background: var(--panel-2);
-      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-sec);
+      font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
 
-    .conn-pill {
+    .conn-status {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      font-size: 11.5px;
-      color: var(--muted);
-      padding: 3px 8px;
-      border-radius: var(--radius-sm);
+      font-size: 12px;
+      color: var(--text-sec);
       white-space: nowrap;
     }
 
@@ -123,13 +106,11 @@
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      background: var(--muted);
+      background: var(--text-sec);
       flex-shrink: 0;
     }
 
-    .conn-pill.ok { color: var(--text-soft); }
-    .conn-pill.ok .conn-dot { background: var(--ok); }
-    .conn-pill.warn .conn-dot { background: var(--warn); }
+    .conn-status.ok .conn-dot { background: var(--success); }
 
     .toolbar-actions {
       display: flex;
@@ -140,116 +121,128 @@
 
     .toolbar-sep {
       width: 1px;
-      height: 18px;
+      height: 16px;
       background: var(--border);
-      margin: 0 2px;
+      margin: 0 3px;
     }
 
-    .transport-group {
-      display: inline-flex;
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      overflow: hidden;
-      background: var(--panel-2);
-    }
-
-    .transport-group button {
-      border: none;
-      border-radius: 0;
-      background: transparent;
-      height: 28px;
-      padding: 0 10px;
-      font-size: 12px;
-    }
-
-    .transport-group button + button {
-      border-left: 1px solid var(--border);
-    }
-
-    .transport-group button.is-playing {
-      background: var(--ok-soft);
-      color: var(--ok);
-    }
-
-    /* ── Base Controls ────────────────────────────────────────────────────── */
+    /* ── Controls ─────────────────────────────────────────────────────────── */
     button, input, textarea, select {
       font: inherit;
       color: var(--text);
     }
 
     button {
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 5px 10px;
-      height: 28px;
+      background: var(--elevated);
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      height: 29px;
+      padding: 0 10px;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      font-size: 12px;
+      font-size: 12.5px;
       font-weight: 500;
+      color: var(--text);
       white-space: nowrap;
-      transition: background var(--ease), border-color var(--ease), color var(--ease), opacity var(--ease);
+      transition: background var(--ease), color var(--ease), border-color var(--ease), opacity var(--ease), transform var(--ease);
     }
 
     button:hover:not(:disabled) {
-      background: var(--panel-hover);
-      border-color: var(--border-strong);
+      background: var(--elevated-hov);
+    }
+
+    button:active:not(:disabled) {
+      transform: scale(0.985);
+    }
+
+    button:focus-visible {
+      outline: 1.5px solid var(--accent);
+      outline-offset: 1px;
     }
 
     button:disabled {
-      opacity: 0.42;
+      opacity: 0.38;
       cursor: not-allowed;
     }
 
     button.ghost {
       background: transparent;
-      border-color: transparent;
-      color: var(--text-soft);
+      color: var(--text-sec);
     }
 
     button.ghost:hover:not(:disabled) {
-      background: var(--panel-2);
-      border-color: var(--border);
+      background: var(--elevated);
+      color: var(--text);
+    }
+
+    button.ghost.is-active {
+      background: var(--elevated);
       color: var(--text);
     }
 
     button.primary {
       background: var(--accent);
       color: var(--accent-text);
-      border-color: transparent;
-      font-weight: 600;
+      font-weight: 500;
     }
 
     button.primary:hover:not(:disabled) {
-      background: var(--accent-hover);
+      background: var(--accent-hov);
+    }
+
+    button.stop-btn {
+      background: var(--elevated);
+      color: var(--danger);
+      border-color: var(--border);
+    }
+
+    button.stop-btn:hover:not(:disabled) {
+      background: var(--elevated-hov);
     }
 
     button.icon-btn {
-      padding: 0 8px;
-      min-width: 28px;
+      width: 29px;
+      padding: 0;
     }
 
-    button.active-toggle {
-      background: var(--panel-hover);
-      border-color: var(--border-strong);
+    .transport-group {
+      display: inline-flex;
+      background: var(--elevated);
+      border-radius: var(--radius-md);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .transport-group button {
+      height: 25px;
+      padding: 0 9px;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--text-sec);
+      font-size: 12px;
+    }
+
+    .transport-group button:hover:not(:disabled) {
+      background: var(--elevated-hov);
       color: var(--text);
+    }
+
+    .transport-group button.is-playing {
+      background: var(--accent-tint);
+      color: var(--accent);
     }
 
     .kbd {
       font-family: var(--mono);
-      font-size: 10.5px;
-      color: var(--muted);
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid var(--border);
-      border-radius: 4px;
-      padding: 1px 4px;
+      font-size: 11px;
+      color: var(--text-sec);
     }
 
-    .mono { font-family: var(--mono); font-size: 11.5px; }
-    .muted { color: var(--muted); font-size: 12px; }
+    .mono { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .muted { color: var(--text-sec); font-size: 12.5px; }
 
     /* ── Popover Menus ────────────────────────────────────────────────────── */
     .menu-anchor { position: relative; }
@@ -258,16 +251,16 @@
       position: absolute;
       top: calc(100% + 6px);
       right: 0;
-      min-width: 224px;
-      background: var(--panel-2);
-      border: 1px solid var(--border-strong);
+      min-width: 220px;
+      background: var(--elevated);
+      border: 1px solid var(--border);
       border-radius: var(--radius-md);
       padding: 5px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
       display: none;
       flex-direction: column;
       gap: 2px;
       z-index: 60;
+      animation: fadeSlide var(--ease-out);
     }
 
     .popover-menu.open { display: flex; }
@@ -277,8 +270,8 @@
       bottom: calc(100% + 6px);
       right: auto;
       left: 0;
-      min-width: 268px;
-      max-height: 290px;
+      min-width: 272px;
+      max-height: 280px;
       overflow-y: auto;
     }
 
@@ -289,16 +282,14 @@
       justify-content: space-between;
       text-align: left;
       background: transparent;
-      border: none;
       border-radius: var(--radius-sm);
-      color: var(--text-soft);
-      font-size: 12px;
+      color: var(--text);
+      font-size: 12.5px;
       font-weight: 400;
     }
 
     .menu-item:hover:not(:disabled) {
-      background: rgba(255, 255, 255, 0.07);
-      color: var(--text);
+      background: var(--elevated-hov);
     }
 
     .menu-divider {
@@ -309,21 +300,20 @@
 
     .menu-meta {
       padding: 5px 9px 4px;
-      font-size: 11px;
-      color: var(--muted);
-      line-height: 1.4;
+      font-size: 11.5px;
+      color: var(--text-sec);
     }
 
     /* ── Main 3-Column Layout ─────────────────────────────────────────────── */
     .layout {
       display: grid;
-      grid-template-columns: 256px minmax(0, 1fr) 316px;
+      grid-template-columns: 248px minmax(0, 1fr) 316px;
       height: calc(100vh - 48px);
       transition: grid-template-columns 160ms ease;
     }
 
     .layout.inspector-collapsed {
-      grid-template-columns: 248px minmax(0, 1fr) 0px;
+      grid-template-columns: 244px minmax(0, 1fr) 0px;
     }
 
     .layout.inspector-collapsed .right-pane {
@@ -343,20 +333,20 @@
     }
 
     .left-pane {
-      background: var(--panel);
-      border-right: 1px solid var(--border);
+      background: var(--surface);
+      border-right: 1px solid var(--border-subtle);
     }
 
     .right-pane {
-      background: var(--panel);
-      border-left: 1px solid var(--border);
-      transition: opacity 140ms ease;
+      background: var(--surface);
+      border-left: 1px solid var(--border-subtle);
+      transition: opacity var(--ease);
     }
 
     .pane-head {
-      height: 38px;
-      padding: 0 12px;
-      border-bottom: 1px solid var(--border);
+      height: 40px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border-subtle);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -364,150 +354,156 @@
       flex-shrink: 0;
     }
 
-    .pane-title {
-      font-size: 11px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--muted);
+    .pane-heading {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text);
+      letter-spacing: -0.01em;
     }
 
     .pane-body {
       flex: 1;
       overflow-y: auto;
-      padding: 10px 12px;
+      padding: 12px 16px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
       min-height: 0;
     }
 
-    /* ── Flattened Left Session Tree ──────────────────────────────────────── */
+    /* ── Left: Compact Expandable Session Tree ────────────────────────────── */
     .filter-wrap {
-      padding: 8px 10px 6px;
-      border-bottom: 1px solid var(--border);
+      padding: 10px 12px 8px;
       flex-shrink: 0;
     }
 
     .filter-input {
       width: 100%;
-      background: var(--input-bg);
+      background: var(--input);
       border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 6px 9px;
-      font-size: 12px;
+      border-radius: var(--radius-md);
+      padding: 6px 10px;
+      font-size: 12.5px;
       color: var(--text);
       outline: none;
       transition: border-color var(--ease);
     }
 
-    .filter-input::placeholder { color: var(--muted); }
-    .filter-input:focus { border-color: rgba(245, 165, 71, 0.55); }
+    .filter-input::placeholder { color: var(--text-sec); }
+    .filter-input:focus { border-color: var(--accent); }
 
     .tree-body {
       flex: 1;
       overflow-y: auto;
-      padding: 6px 8px 12px;
+      padding: 2px 8px 16px;
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: 1px;
     }
 
-    .cue-row-compact {
+    .cue-compact {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 5px 8px;
-      font-size: 11.5px;
-      color: var(--muted);
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 4px;
-    }
-
-    .cue-section {
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 6px;
-      margin-bottom: 4px;
+      padding: 6px 8px;
+      font-size: 12px;
+      color: var(--text-sec);
+      border-bottom: 1px solid var(--border-subtle);
+      margin-bottom: 6px;
     }
 
     .cue-list {
       display: flex;
       flex-direction: column;
       gap: 2px;
-      padding: 2px 8px 2px 16px;
+      padding: 2px 8px 8px 18px;
+      border-bottom: 1px solid var(--border-subtle);
+      margin-bottom: 6px;
     }
 
     .cue-item {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      font-size: 11.5px;
-      color: var(--text-soft);
+      font-size: 12px;
+      color: var(--text);
       padding: 2px 0;
     }
 
-    .track-item {
-      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-      padding: 4px 0;
+    .track-group {
+      display: flex;
+      flex-direction: column;
+      border-radius: var(--radius-md);
+      transition: background var(--ease);
     }
 
-    .track-item:last-child { border-bottom: none; }
+    .track-group.selected {
+      background: var(--accent-tint);
+    }
 
-    .track-toggle {
-      width: 100%;
-      height: auto;
-      padding: 5px 6px;
-      background: transparent;
-      border: none;
-      border-radius: var(--radius-sm);
+    .track-row {
       display: flex;
       align-items: center;
       gap: 7px;
-      text-align: left;
+      padding: 6px 8px;
+      border-radius: var(--radius-md);
       cursor: pointer;
+      user-select: none;
+      transition: background var(--ease);
     }
 
-    .track-toggle:hover {
-      background: rgba(255, 255, 255, 0.045);
+    .track-row:hover {
+      background: rgba(255, 255, 255, 0.035);
     }
 
-    .track-chevron {
+    .track-group.selected .track-row:hover {
+      background: transparent;
+    }
+
+    .track-chevron-btn {
+      width: 16px;
+      height: 16px;
+      padding: 0;
+      background: transparent;
+      color: var(--text-sec);
       font-size: 10px;
-      color: var(--muted);
-      width: 10px;
-      text-align: center;
+      border-radius: 4px;
       flex-shrink: 0;
     }
 
-    .track-dot {
-      width: 7px;
-      height: 7px;
+    .track-chevron-btn:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+    }
+
+    .track-swatch {
+      width: 6px;
+      height: 14px;
       border-radius: 2px;
       flex-shrink: 0;
     }
 
-    .track-name {
+    .track-title {
       flex: 1;
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      font-size: 12.5px;
+      font-size: 13px;
       font-weight: 500;
       color: var(--text);
     }
 
-    .track-kind {
+    .track-tag {
       font-family: var(--mono);
-      font-size: 10px;
-      color: var(--muted);
+      font-size: 10.5px;
+      color: var(--text-sec);
       flex-shrink: 0;
     }
 
     .track-devices {
-      padding: 0 8px 3px 28px;
-      font-size: 11px;
-      color: var(--muted);
+      padding: 0 10px 4px 37px;
+      font-size: 11.5px;
+      color: var(--text-sec);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -516,27 +512,26 @@
     .track-clips {
       display: flex;
       flex-direction: column;
-      gap: 2px;
-      padding: 2px 6px 4px 24px;
+      gap: 1px;
+      padding: 0 6px 6px 30px;
     }
 
-    .clip-item {
+    .clip-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
-      padding: 3px 6px;
-      border-radius: 5px;
-      font-size: 11.5px;
-      color: var(--text-soft);
+      padding: 3px 7px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
       transition: background var(--ease);
     }
 
-    .clip-item:hover {
+    .clip-row:hover {
       background: rgba(255, 255, 255, 0.04);
     }
 
-    .clip-item-meta {
+    .clip-info {
       min-width: 0;
       flex: 1;
       display: flex;
@@ -544,97 +539,77 @@
       gap: 6px;
     }
 
-    .clip-item-name {
+    .clip-name {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      color: var(--text-soft);
+      color: var(--text);
     }
 
-    .clip-item-pos {
+    .clip-pos {
       font-family: var(--mono);
-      font-size: 10.5px;
-      color: var(--muted);
+      font-size: 11px;
+      color: var(--text-sec);
       flex-shrink: 0;
     }
 
-    .mid-btn {
+    .mid-export {
       height: 20px;
       padding: 0 6px;
       font-family: var(--mono);
-      font-size: 10px;
-      color: var(--muted);
+      font-size: 10.5px;
+      color: var(--text-sec);
       background: transparent;
-      border: 1px solid var(--border);
       border-radius: 4px;
       flex-shrink: 0;
     }
 
-    .mid-btn:hover:not(:disabled) {
+    .mid-export:hover:not(:disabled) {
+      background: var(--elevated);
       color: var(--text);
-      background: var(--panel-2);
     }
 
-    /* ── Center Workspace: Arrangement Preview + Conversation + Composer ──── */
-    .center-pane {
-      background: var(--bg);
-    }
-
-    .arrangement-panel {
-      border-bottom: 1px solid var(--border);
-      background: #16181B;
+    /* ── Center: Signature Miniature Arrangement Preview ──────────────────── */
+    .arrangement-section {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border-subtle);
       flex-shrink: 0;
     }
 
     .arrangement-head {
-      height: 34px;
-      padding: 0 14px;
+      height: 36px;
+      padding: 0 18px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      gap: 12px;
     }
 
     .arrangement-head-left {
       display: flex;
-      align-items: center;
+      align-items: baseline;
       gap: 10px;
       min-width: 0;
     }
 
-    .arrangement-stats {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--muted);
-      white-space: nowrap;
-    }
-
     .arrangement-body {
-      padding: 8px 14px 10px;
-      overflow-x: hidden;
+      padding: 4px 18px 12px;
     }
 
-    .arrangement-panel.collapsed .arrangement-body {
-      display: none;
-    }
-
-    .arrangement-panel.collapsed .arrangement-head {
-      border-bottom: none;
-    }
+    .arrangement-section.collapsed .arrangement-body { display: none; }
 
     .arr-grid {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 3px;
       position: relative;
     }
 
     .arr-ruler-row {
       display: grid;
-      grid-template-columns: 116px minmax(0, 1fr);
+      grid-template-columns: 120px minmax(0, 1fr);
+      gap: 12px;
       align-items: end;
-      gap: 10px;
       height: 18px;
     }
 
@@ -644,72 +619,104 @@
       border-bottom: 1px solid var(--border);
     }
 
-    .arr-bar-tick {
+    .arr-bar-num {
       position: absolute;
-      bottom: 2px;
+      bottom: 3px;
       font-family: var(--mono);
-      font-size: 10px;
-      color: var(--muted);
+      font-size: 10.5px;
+      color: var(--text-sec);
       transform: translateX(-2px);
       user-select: none;
     }
 
-    .arr-cue-tag {
+    .arr-beat-tick {
+      position: absolute;
+      bottom: 0;
+      width: 1px;
+      height: 4px;
+      background: var(--border);
+    }
+
+    .arr-cue-marker {
       position: absolute;
       top: 0;
-      font-size: 9.5px;
+      font-size: 10px;
       color: var(--accent);
-      background: var(--accent-soft);
-      padding: 0 4px;
-      border-radius: 3px;
       white-space: nowrap;
       pointer-events: none;
     }
 
     .arr-lane {
       display: grid;
-      grid-template-columns: 116px minmax(0, 1fr);
+      grid-template-columns: 120px minmax(0, 1fr);
+      gap: 12px;
       align-items: center;
-      gap: 10px;
-      height: 26px;
+      height: 27px;
+      padding: 0 4px;
+      margin: 0 -4px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background var(--ease);
     }
 
-    .arr-track-label {
+    .arr-lane:hover {
+      background: rgba(255, 255, 255, 0.025);
+    }
+
+    .arr-lane.selected {
+      background: var(--accent-tint);
+    }
+
+    .arr-lane-label {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 7px;
       min-width: 0;
-      font-size: 11.5px;
-      color: var(--text-soft);
+      font-size: 12px;
+      color: var(--text-sec);
     }
 
-    .arr-track-bar {
+    .arr-lane.selected .arr-lane-label {
+      color: var(--text);
+      font-weight: 500;
+    }
+
+    .arr-lane-bar {
       width: 3px;
       height: 14px;
       border-radius: 2px;
       flex-shrink: 0;
     }
 
-    .arr-track-name {
+    .arr-lane-name {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
-    .arr-track-canvas {
+    .arr-lane-canvas {
       position: relative;
-      height: 24px;
-      background: rgba(255, 255, 255, 0.025);
+      height: 23px;
+      background: var(--input);
       border-radius: 5px;
       overflow: hidden;
     }
 
-    .arr-gridline {
+    .arr-barline {
       position: absolute;
       top: 0;
       bottom: 0;
       width: 1px;
-      background: rgba(255, 255, 255, 0.05);
+      background: rgba(255, 255, 255, 0.055);
+      pointer-events: none;
+    }
+
+    .arr-beatline {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 1px;
+      background: rgba(255, 255, 255, 0.02);
       pointer-events: none;
     }
 
@@ -718,34 +725,25 @@
       top: 2px;
       bottom: 2px;
       border-radius: 4px;
-      border: 1px solid rgba(255, 255, 255, 0.14);
       overflow: hidden;
       display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      padding: 1px 5px;
-      transition: filter var(--ease);
+      align-items: flex-start;
+      padding: 1px 6px;
+      transition: opacity var(--ease);
     }
 
-    .arr-clip:hover {
-      filter: brightness(1.12);
-    }
+    .arr-clip.muted-clip { opacity: 0.4; }
 
-    .arr-clip.muted-clip {
-      opacity: 0.45;
-    }
-
-    .arr-clip-title {
-      font-size: 10px;
+    .arr-clip-label {
+      font-size: 10.5px;
       font-weight: 500;
       color: var(--text);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      line-height: 1.2;
+      line-height: 1.25;
       position: relative;
       z-index: 2;
-      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
     }
 
     .arr-clip-notes {
@@ -753,7 +751,7 @@
       inset: 0;
       width: 100%;
       height: 100%;
-      opacity: 0.45;
+      opacity: 0.55;
       pointer-events: none;
     }
 
@@ -761,288 +759,370 @@
       position: absolute;
       top: 0;
       bottom: 0;
-      width: 2px;
+      width: 1.5px;
       background: var(--accent);
-      box-shadow: 0 0 8px rgba(245, 165, 71, 0.55);
       opacity: 0;
       pointer-events: none;
       z-index: 4;
     }
 
     .arr-grid.arr-playing .arr-playhead {
-      opacity: 0.85;
-      animation: arrSweep 12s linear infinite;
+      opacity: 0.95;
+      animation: arrPlayhead 12s linear infinite;
     }
 
-    @keyframes arrSweep {
+    @keyframes arrPlayhead {
       0% { left: 0%; }
       100% { left: 100%; }
     }
 
-    .arr-empty {
-      font-size: 12px;
-      color: var(--muted);
-      padding: 4px 0;
-    }
-
-    .arr-fallback-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 11.5px;
-      padding: 3px 0;
-      color: var(--text-soft);
-    }
-
-    /* ── Conversation Stream ──────────────────────────────────────────────── */
-    .chat-log {
+    /* ── Center: Editorial Creative Workspace (Zero Chat Bubbles) ─────────── */
+    .workspace-stream {
       flex: 1;
       overflow-y: auto;
-      padding: 16px 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
+      padding: 20px 24px 28px;
       min-height: 0;
     }
 
-    .msg-user {
-      align-self: flex-end;
-      max-width: 82%;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: 10px 13px;
-      font-size: 13px;
+    .stream-inner {
+      max-width: 740px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .turn-block {
+      padding: 18px 0;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      animation: fadeSlide var(--ease-out);
+    }
+
+    .turn-block:first-child { padding-top: 2px; }
+    .turn-block:last-child { border-bottom: none; }
+
+    .turn-prompt-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .turn-prompt-text {
+      font-size: 14px;
+      font-weight: 500;
       color: var(--text);
+      line-height: 1.45;
       white-space: pre-wrap;
     }
 
-    .msg-user-meta {
-      font-size: 11px;
-      color: var(--muted);
-      margin-bottom: 4px;
+    .turn-mode-tag {
+      font-size: 11.5px;
+      color: var(--text-sec);
+      flex-shrink: 0;
     }
 
-    .msg-assistant {
-      max-width: 96%;
-      padding: 12px 14px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
+    /* Live Streaming Activity & Reasoning Timeline */
+    .live-activity {
       display: flex;
       flex-direction: column;
       gap: 10px;
+      padding: 2px 0;
     }
 
-    .msg-assistant.tone-warn {
-      border-color: rgba(245, 165, 71, 0.32);
-    }
-
-    .msg-assistant.tone-danger {
-      border-color: rgba(244, 112, 103, 0.35);
-    }
-
-    .outcome-row {
+    .live-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
+      gap: 10px;
     }
 
-    .outcome-badge {
-      display: inline-flex;
+    .live-status-left {
+      display: flex;
       align-items: center;
-      gap: 6px;
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: var(--radius-sm);
+      gap: 9px;
+      min-width: 0;
     }
 
-    .outcome-badge.ok     { background: var(--ok-soft); color: var(--ok); }
-    .outcome-badge.warn   { background: var(--warn-soft); color: var(--warn); }
-    .outcome-badge.info   { background: var(--info-soft); color: var(--info); }
-    .outcome-badge.danger { background: var(--danger-soft); color: var(--danger); }
-
-    .outcome-meta {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--muted);
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      flex-shrink: 0;
+      animation: breathe 1.4s ease-in-out infinite;
     }
 
-    .msg-headline {
-      font-size: 13.5px;
-      font-weight: 600;
-      color: var(--text);
+    @keyframes breathe {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%      { opacity: 0.35; transform: scale(0.85); }
     }
 
-    .msg-prose {
+    .live-action-label {
       font-size: 13px;
-      color: var(--text-soft);
-      white-space: pre-wrap;
-      line-height: 1.5;
+      font-weight: 500;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
-    .changes-block {
-      border-top: 1px solid var(--border);
-      padding-top: 9px;
+    .progress-rail {
+      width: 100%;
+      height: 2px;
+      background: var(--border-subtle);
+      border-radius: 1px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 8%;
+      background: var(--accent);
+      transition: width 220ms ease;
+    }
+
+    .live-reasoning {
+      font-size: 12.5px;
+      color: var(--text-sec);
+      border-left: 2px solid var(--border);
+      padding-left: 10px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      animation: fadeSlide var(--ease-out);
+    }
+
+    .step-timeline {
       display: flex;
       flex-direction: column;
       gap: 5px;
+      padding-left: 2px;
     }
 
-    .changes-title {
-      font-size: 11px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--muted);
-      margin-bottom: 2px;
+    .step-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--text-sec);
+      animation: fadeSlide var(--ease-out);
+    }
+
+    .step-row-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .step-row-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .step-row.active .step-row-label { color: var(--text); }
+    .step-mark-ok   { color: var(--success); font-size: 11.5px; width: 12px; text-align: center; flex-shrink: 0; }
+    .step-mark-fail { color: var(--danger); font-size: 11.5px; width: 12px; text-align: center; flex-shrink: 0; }
+    .step-mark-run  { width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; background: var(--accent); flex-shrink: 0; animation: breathe 1.2s ease-in-out infinite; }
+
+    /* Final Editorial Response */
+    .outcome-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .outcome-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+
+    .outcome-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .outcome-status.ok     { color: var(--success); }
+    .outcome-status.ok .outcome-dot     { background: var(--success); }
+    .outcome-status.warn   { color: var(--accent); }
+    .outcome-status.warn .outcome-dot   { background: var(--accent); }
+    .outcome-status.info   { color: var(--info); }
+    .outcome-status.info .outcome-dot   { background: var(--info); }
+    .outcome-status.danger { color: var(--danger); }
+    .outcome-status.danger .outcome-dot { background: var(--danger); }
+
+    .editorial-headline {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+
+    .editorial-body {
+      font-size: 13.5px;
+      color: var(--text);
+      line-height: 1.58;
+      white-space: pre-wrap;
+    }
+
+    .changes-table {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 10px 0 4px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .changes-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-sec);
+      margin-bottom: 3px;
     }
 
     .change-row {
       display: grid;
-      grid-template-columns: 124px minmax(0, 1fr);
-      gap: 10px;
-      font-size: 12px;
+      grid-template-columns: 140px minmax(0, 1fr);
+      gap: 12px;
+      font-size: 12.5px;
       align-items: baseline;
     }
 
     .change-key {
-      color: var(--muted);
+      color: var(--text-sec);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
     .change-val {
-      color: var(--text);
       font-family: var(--mono);
-      font-size: 11.5px;
+      font-size: 12px;
+      color: var(--text);
       word-break: break-word;
     }
 
-    .change-val.add { color: var(--ok); }
+    .change-val.add { color: var(--success); }
     .change-val.rem { color: var(--danger); }
 
-    .msg-actions {
+    .action-strip {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex-wrap: wrap;
-      padding-top: 2px;
     }
 
-    .msg-actions button {
+    .action-strip button {
       height: 27px;
-      font-size: 11.5px;
+      font-size: 12px;
       padding: 0 10px;
     }
 
-    details.run-details {
-      border-top: 1px solid var(--border);
-      padding-top: 8px;
+    details.tech-disclosure {
+      padding-top: 4px;
     }
 
-    details.run-details summary {
-      font-size: 11.5px;
-      color: var(--muted);
+    details.tech-disclosure summary {
+      font-size: 12px;
+      color: var(--text-sec);
       cursor: pointer;
       user-select: none;
       list-style: none;
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      transition: color var(--ease);
     }
 
-    details.run-details summary::-webkit-details-marker { display: none; }
-    details.run-details summary::before { content: "▸"; font-size: 10px; transition: transform var(--ease); }
-    details.run-details[open] summary::before { transform: rotate(90deg); }
-    details.run-details summary:hover { color: var(--text); }
+    details.tech-disclosure summary::-webkit-details-marker { display: none; }
+    details.tech-disclosure summary::before { content: "▸"; font-size: 10px; transition: transform var(--ease); }
+    details.tech-disclosure[open] summary::before { transform: rotate(90deg); }
+    details.tech-disclosure summary:hover { color: var(--text); }
 
-    .details-body {
-      margin-top: 8px;
+    .disclosure-content {
+      margin-top: 10px;
+      padding-left: 12px;
+      border-left: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 10px;
     }
 
-    .details-stats {
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--muted);
+    .reasoning-archive {
+      font-size: 12px;
+      color: var(--text-sec);
+      line-height: 1.5;
+      white-space: pre-wrap;
     }
 
-    .trace-list {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 5px;
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(3px); }
+      to   { opacity: 1; transform: translateY(0); }
     }
 
-    .trace-chip {
-      font-family: var(--mono);
-      font-size: 10.5px;
-      padding: 2px 7px;
-      border-radius: 5px;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      color: var(--text-soft);
-    }
-
-    .trace-chip.fail {
-      border-color: rgba(244, 112, 103, 0.4);
-      color: var(--danger);
-    }
-
-    /* ── Composer ─────────────────────────────────────────────────────────── */
-    .composer-wrap {
-      border-top: 1px solid var(--border);
-      background: var(--panel);
-      padding: 10px 14px 10px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
+    /* ── Integrated Prompt Composer ───────────────────────────────────────── */
+    .composer-area {
+      background: var(--bg);
+      border-top: 1px solid var(--border-subtle);
+      padding: 12px 24px 12px;
       flex-shrink: 0;
     }
 
-    .suggestions-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-
-    .suggestion-btn {
-      height: 25px;
-      padding: 0 9px;
-      font-size: 11.5px;
-      font-weight: 400;
-      color: var(--text-soft);
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-    }
-
-    .suggestion-btn:hover:not(:disabled) {
-      color: var(--text);
-      border-color: var(--border-strong);
-    }
-
-    .composer-box {
-      background: var(--input-bg);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: 9px 11px 8px;
+    .composer-inner {
+      max-width: 740px;
+      margin: 0 auto;
       display: flex;
       flex-direction: column;
       gap: 8px;
-      transition: border-color var(--ease), box-shadow var(--ease);
+    }
+
+    .suggestions-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .text-suggestion {
+      height: 24px;
+      padding: 0 7px;
+      margin-left: -7px;
+      margin-right: 4px;
+      background: transparent;
+      color: var(--text-sec);
+      font-size: 12px;
+      font-weight: 450;
+      border-radius: var(--radius-sm);
+    }
+
+    .text-suggestion:hover:not(:disabled) {
+      background: var(--elevated);
+      color: var(--text);
+    }
+
+    .composer-box {
+      background: var(--input);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px 12px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color var(--ease);
     }
 
     .composer-box:focus-within {
-      border-color: rgba(245, 165, 71, 0.55);
-      box-shadow: 0 0 0 2px rgba(245, 165, 71, 0.14);
+      border-color: var(--accent);
     }
 
     .composer-box textarea {
@@ -1054,64 +1134,103 @@
       border: none;
       outline: none;
       color: var(--text);
-      font-size: 13px;
-      line-height: 1.48;
+      font-size: 13.5px;
+      line-height: 1.5;
       padding: 0;
     }
 
     .composer-box textarea::placeholder {
-      color: var(--muted);
+      color: var(--text-sec);
     }
 
-    .composer-controls {
+    .composer-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding-top: 4px;
-      border-top: 1px solid rgba(255, 255, 255, 0.05);
+      padding-top: 6px;
+      border-top: 1px solid var(--border-subtle);
     }
 
-    .mode-group {
+    .composer-left {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
+      flex-wrap: wrap;
     }
 
     .seg {
       display: inline-flex;
-      background: var(--panel);
-      border: 1px solid var(--border);
+      background: var(--surface);
       border-radius: var(--radius-sm);
       padding: 2px;
       gap: 2px;
     }
 
     .seg button {
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      height: 23px;
+      height: 24px;
       padding: 0 9px;
-      font-size: 11.5px;
-      border-radius: 4px;
-    }
-
-    .seg button:hover:not(:disabled) {
-      color: var(--text);
-      background: rgba(255, 255, 255, 0.04);
+      font-size: 12px;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text-sec);
     }
 
     .seg button.active {
-      background: var(--panel-2);
+      background: var(--elevated);
       color: var(--text);
-      box-shadow: inset 0 0 0 1px var(--border-strong);
     }
 
-    .submit-group {
-      display: flex;
+    .hud-toggle {
+      display: inline-flex;
       align-items: center;
-      gap: 8px;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--text-sec);
+      cursor: pointer;
+      user-select: none;
+      padding: 2px 6px;
+      border-radius: var(--radius-sm);
+      transition: background var(--ease), color var(--ease);
+    }
+
+    .hud-toggle:hover {
+      background: var(--elevated);
+      color: var(--text);
+    }
+
+    .hud-toggle input {
+      appearance: none;
+      -webkit-appearance: none;
+      width: 13px;
+      height: 13px;
+      border-radius: 3.5px;
+      background: var(--surface);
+      border: 1px solid #3C3C42;
+      cursor: pointer;
+      margin: 0;
+      display: inline-grid;
+      place-content: center;
+      transition: background var(--ease), border-color var(--ease);
+    }
+
+    .hud-toggle input:checked {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .hud-toggle input:checked::after {
+      content: "";
+      width: 7px;
+      height: 4px;
+      border-left: 1.6px solid var(--accent-text);
+      border-bottom: 1.6px solid var(--accent-text);
+      transform: rotate(-45deg) translate(0.5px, -0.5px);
+    }
+
+    .mode-cue {
+      font-size: 11.5px;
+      color: var(--text-sec);
     }
 
     .composer-footer {
@@ -1119,8 +1238,8 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      font-size: 11.5px;
-      color: var(--muted);
+      font-size: 12px;
+      color: var(--text-sec);
     }
 
     #chatStatus {
@@ -1129,148 +1248,191 @@
       white-space: nowrap;
     }
 
-    #chatStatus.status-warn   { color: var(--warn); }
+    #chatStatus.status-ok     { color: var(--success); }
+    #chatStatus.status-warn   { color: var(--accent); }
     #chatStatus.status-danger { color: var(--danger); }
-    #chatStatus.status-ok     { color: var(--ok); }
-    #chatStatus.status-info   { color: var(--info); }
+    #chatStatus.status-info   { color: var(--text-sec); }
 
-    /* ── Right Inspector ──────────────────────────────────────────────────── */
+    /* ── Right: Inspector (Zero Nested Cards + Real Audio Meters) ─────────── */
     .tabs {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 38px;
-      border-bottom: 1px solid var(--border);
-      padding: 0 10px;
+      height: 40px;
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 0 12px;
       gap: 4px;
       flex-shrink: 0;
     }
 
     .tab {
-      flex: 0 1 auto;
       height: 100%;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--muted);
-      cursor: pointer;
-      border: none;
-      border-bottom: 2px solid transparent;
-      background: transparent;
-      border-radius: 0;
       padding: 0 4px;
-      white-space: nowrap;
+      background: transparent;
+      border: none;
+      border-bottom: 1.5px solid transparent;
+      border-radius: 0;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-sec);
     }
 
-    .tab:hover { color: var(--text-soft); background: transparent; border-color: transparent; }
+    .tab:hover { background: transparent; color: var(--text); }
     .tab.active { color: var(--text); border-bottom-color: var(--accent); }
 
-    .inspector-section {
-      padding: 10px 0;
-      border-bottom: 1px solid var(--border);
+    .insp-section {
+      padding: 14px 0;
+      border-bottom: 1px solid var(--border-subtle);
       display: flex;
       flex-direction: column;
-      gap: 7px;
+      gap: 9px;
     }
 
-    .inspector-section:first-child { padding-top: 2px; }
-    .inspector-section:last-child { border-bottom: none; }
+    .insp-section:first-child { padding-top: 2px; }
+    .insp-section:last-child { border-bottom: none; }
 
-    .section-head {
+    .insp-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
     }
 
-    .section-title {
-      font-size: 11px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--muted);
+    .insp-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
     }
 
-    .diff-box {
+    .diff-pre {
       font-family: var(--mono);
-      font-size: 11px;
-      line-height: 1.5;
+      font-size: 11.5px;
+      line-height: 1.55;
       white-space: pre-wrap;
-      background: var(--input-bg);
-      border: 1px solid var(--border);
+      background: var(--input);
       border-radius: var(--radius-sm);
-      padding: 8px 9px;
+      padding: 10px 11px;
       margin: 0;
-      color: var(--text-soft);
+      color: var(--text-sec);
       max-height: 220px;
       overflow-y: auto;
     }
 
-    .diff-line-add { color: var(--ok); }
-    .diff-line-rem { color: var(--danger); }
+    .diff-add { color: var(--success); }
+    .diff-rem { color: var(--danger); }
 
-    .snap-row {
+    /* Understated Real Audio DSP Meters */
+    .meter-group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .meter-track {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .meter-track:last-child { border-bottom: none; padding-bottom: 0; }
+
+    .meter-track-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+
+    .meter-row {
+      display: grid;
+      grid-template-columns: 52px minmax(0, 1fr) 64px;
+      gap: 8px;
+      align-items: center;
+      font-size: 11px;
+      color: var(--text-sec);
+    }
+
+    .meter-rail {
+      height: 4px;
+      background: var(--input);
+      border-radius: 2px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .meter-bar {
+      height: 100%;
+      border-radius: 2px;
+      background: var(--success);
+      transition: width 200ms ease;
+    }
+
+    .meter-bar.hot { background: var(--danger); }
+    .meter-bar.warm { background: var(--accent); }
+
+    .meter-val {
+      font-family: var(--mono);
+      font-size: 11px;
+      text-align: right;
+      color: var(--text);
+    }
+
+    .list-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 5px 6px;
-      border-radius: var(--radius-sm);
-      background: rgba(255, 255, 255, 0.025);
-      border: 1px solid var(--border);
-      font-size: 11.5px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 12.5px;
     }
 
-    .snap-meta {
+    .list-row:last-child { border-bottom: none; }
+
+    .list-row-text {
       min-width: 0;
       flex: 1;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      color: var(--text-soft);
+      color: var(--text);
     }
 
-    .prompt-kit-item {
-      padding: 9px 10px;
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      background: rgba(255, 255, 255, 0.02);
+    .prompt-row {
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border-subtle);
       display: flex;
       flex-direction: column;
       gap: 6px;
     }
 
-    .tag-pill {
-      font-size: 10.5px;
-      color: var(--accent);
-      background: var(--accent-soft);
-      padding: 1px 6px;
-      border-radius: 4px;
-    }
+    .prompt-row:last-child { border-bottom: none; }
 
     .producer-ta {
       width: 100%;
       min-height: 250px;
-      background: var(--input-bg);
+      background: var(--input);
       border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 9px;
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
       font-family: var(--mono);
-      font-size: 11.5px;
-      line-height: 1.5;
+      font-size: 12px;
+      line-height: 1.55;
       resize: vertical;
       outline: none;
     }
 
-    .producer-ta:focus { border-color: rgba(245, 165, 71, 0.55); }
+    .producer-ta:focus { border-color: var(--accent); }
 
     /* ── Modals & Toast ───────────────────────────────────────────────────── */
     .modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.68);
+      background: rgba(10, 10, 11, 0.72);
       display: none;
       align-items: center;
       justify-content: center;
@@ -1282,35 +1444,41 @@
     .modal {
       width: 440px;
       max-width: 92vw;
-      background: var(--panel);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-lg);
-      padding: 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+      gap: 14px;
+      animation: fadeSlide 180ms cubic-bezier(0.16, 1, 0.3, 1);
     }
 
-    .modal h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    .modal h2 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+    }
 
     .modal input {
       width: 100%;
-      background: var(--input-bg);
+      background: var(--input);
       border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      padding: 9px 12px;
       outline: none;
+      font-size: 13px;
     }
 
-    .modal input:focus { border-color: rgba(245, 165, 71, 0.55); }
+    .modal input:focus { border-color: var(--accent); }
 
     .cmd-list {
       max-height: 300px;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 2px;
     }
 
     .cmd-item {
@@ -1319,9 +1487,13 @@
       padding: 8px 10px;
       justify-content: space-between;
       text-align: left;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
+      background: transparent;
       border-radius: var(--radius-sm);
+      font-weight: 400;
+    }
+
+    .cmd-item:hover:not(:disabled) {
+      background: var(--elevated);
     }
 
     .toast-stack {
@@ -1336,25 +1508,25 @@
     }
 
     .toast {
-      background: var(--panel-2);
-      border: 1px solid var(--border-strong);
+      background: var(--elevated);
+      border: 1px solid var(--border);
       color: var(--text);
-      padding: 8px 12px;
+      padding: 9px 13px;
       border-radius: var(--radius-md);
-      font-size: 12px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      font-size: 12.5px;
       pointer-events: auto;
       max-width: 340px;
+      animation: fadeSlide var(--ease-out);
     }
 
-    .toast.warn   { border-color: rgba(245, 165, 71, 0.45); color: var(--warn); }
-    .toast.danger { border-color: rgba(244, 112, 103, 0.5); color: var(--danger); }
-    .toast.ok     { border-color: rgba(79, 209, 139, 0.45); color: var(--ok); }
+    .toast.ok     { border-color: var(--success); }
+    .toast.warn   { border-color: var(--accent); }
+    .toast.danger { border-color: var(--danger); }
 
-    /* ── Responsive Narrow Windows ────────────────────────────────────────── */
+    /* ── Responsive & Reduced Motion ──────────────────────────────────────── */
     @media (max-width: 1120px) {
-      .layout { grid-template-columns: 224px minmax(0, 1fr) 292px; }
-      .layout.inspector-collapsed { grid-template-columns: 224px minmax(0, 1fr) 0px; }
+      .layout { grid-template-columns: 220px minmax(0, 1fr) 296px; }
+      .layout.inspector-collapsed { grid-template-columns: 220px minmax(0, 1fr) 0px; }
     }
 
     @media (max-width: 900px) {
@@ -1367,9 +1539,15 @@
         width: 316px;
         max-width: 90vw;
         z-index: 50;
-        box-shadow: -12px 0 36px rgba(0, 0, 0, 0.55);
       }
       .arr-ruler-row, .arr-lane { grid-template-columns: 92px minmax(0, 1fr); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+      }
     }
   </style>
 </head>
@@ -1380,29 +1558,25 @@
         <span class="brand-mark" aria-hidden="true"></span>
         <span>Cadence Web Studio</span>
       </div>
-      <div class="session-meta">
-        <span class="tempo-readout" id="tempoBadge">-- BPM · 4/4</span>
-        <span class="conn-pill" id="liveBadge" title="Local bridge connection">
-          <span class="conn-dot"></span>
-          <span id="liveBadgeText">Disconnected</span>
-        </span>
-      </div>
+      <span class="tempo-readout" id="tempoBadge">-- BPM · 4/4</span>
+      <span class="conn-status" id="liveBadge" title="Local bridge connection">
+        <span class="conn-dot"></span>
+        <span id="liveBadgeText">Disconnected</span>
+      </span>
     </div>
 
     <div class="toolbar-actions">
       <div class="transport-group" role="group" aria-label="Transport">
-        <button id="oscPlayBtn" type="button" title="Start Live playback (requires CadenceOSC)">▶ Play</button>
-        <button id="oscStopBtn" type="button" title="Stop Live playback (requires CadenceOSC)">■ Stop</button>
+        <button id="oscPlayBtn" type="button" title="Start playback (requires CadenceOSC)">▶ Play</button>
+        <button id="oscStopBtn" type="button" title="Stop playback (requires CadenceOSC)">■ Stop</button>
       </div>
-      <button id="abBtn" type="button" title="Toggle Mix A/B comparison">Mix A/B</button>
-      <button id="undoBtn" type="button" disabled title="No saved snapshots yet">Undo Last</button>
+      <button id="abBtn" type="button" class="ghost" title="Toggle Mix A/B comparison">Mix A/B</button>
+      <button id="undoBtn" type="button" class="ghost" disabled title="No saved snapshots yet">Undo Last</button>
       <span class="toolbar-sep" aria-hidden="true"></span>
-      <button id="cmdBtn" type="button" class="ghost" title="Open Command Palette (⌘K)">
+      <button id="cmdBtn" type="button" class="ghost" title="Command palette (⌘K)">
         Search <span class="kbd">⌘K</span>
       </button>
-      <button id="inspectorToggleBtn" type="button" class="ghost active-toggle" title="Toggle Inspector panel">
-        Inspector
-      </button>
+      <button id="inspectorToggleBtn" type="button" class="ghost is-active" title="Toggle Inspector">Inspector</button>
       <div class="menu-anchor">
         <button id="overflowBtn" type="button" class="ghost icon-btn" aria-haspopup="menu" aria-expanded="false" title="More actions">⋯</button>
         <div class="popover-menu" id="overflowMenu" role="menu">
@@ -1410,86 +1584,92 @@
           <button class="menu-item" id="exportMidiBtn" type="button" role="menuitem">Export session MIDI (.mid)</button>
           <button class="menu-item" id="tokenSwitchBtn" type="button" role="menuitem">Connection &amp; Token…</button>
           <div class="menu-divider"></div>
-          <div class="menu-meta">Cadence v2.0 · Tested with gpt-6.2-sol &amp; gpt-6.3-astra</div>
+          <div class="menu-meta">Cadence v2.0 · Live 12 Bridge</div>
         </div>
       </div>
     </div>
   </header>
 
   <div class="layout" id="mainLayout">
-    <!-- Left Pane: Flattened Session Tree -->
-    <aside class="pane left-pane" aria-label="Session tracks">
+    <!-- Left: Session -->
+    <aside class="pane left-pane" aria-label="Session">
       <div class="pane-head">
-        <span class="pane-title">Session</span>
+        <span class="pane-heading">Session</span>
         <span class="mono muted" id="trackCount">0 tracks</span>
       </div>
       <div class="filter-wrap">
-        <input class="filter-input" id="trackFilter" type="search" placeholder="Filter tracks, devices, clips…" />
+        <input class="filter-input" id="trackFilter" type="search" placeholder="Filter tracks, clips…" />
       </div>
       <div class="tree-body" id="sessionPane"></div>
     </aside>
 
-    <!-- Center Pane: Arrangement Preview + Director Stream + Composer -->
+    <!-- Center: Arrangement Preview + Editorial Stream + Integrated Composer -->
     <main class="pane center-pane">
-      <section class="arrangement-panel" id="arrangementPanel" aria-label="Arrangement preview">
+      <section class="arrangement-section" id="arrangementPanel" aria-label="Arrangement">
         <div class="arrangement-head">
           <div class="arrangement-head-left">
-            <span class="pane-title">Arrangement</span>
-            <span class="arrangement-stats" id="arrStats">Waiting for session…</span>
+            <span class="pane-heading">Arrangement</span>
+            <span class="mono muted" id="arrStats">Waiting for session…</span>
           </div>
-          <div style="display:flex;align-items:center;gap:6px">
-            <button id="arrToggleBtn" type="button" class="ghost" style="height:22px;padding:0 7px;font-size:11px">Hide</button>
-            <button id="clearChatBtn" type="button" class="ghost" style="height:22px;padding:0 7px;font-size:11px" title="Clear conversation">Clear chat</button>
+          <div style="display:flex;align-items:center;gap:4px">
+            <button id="arrToggleBtn" type="button" class="ghost" style="height:24px;padding:0 8px;font-size:12px">Hide</button>
+            <button id="clearChatBtn" type="button" class="ghost" style="height:24px;padding:0 8px;font-size:12px">Clear</button>
           </div>
         </div>
         <div class="arrangement-body" id="arrangementBody"></div>
       </section>
 
-      <div class="chat-log" id="chatLog">
-        <div class="msg-assistant">
-          <div class="outcome-row">
-            <span class="outcome-badge info">Ready</span>
-            <span class="outcome-meta">Session Director</span>
-          </div>
-          <div class="msg-prose">Direct Cadence to build grooves with real Drum Kits and samples, write harmonies, shape FX chains, or audit mix headroom inside Ableton Live.</div>
+      <div class="workspace-stream" id="workspaceStream">
+        <div class="stream-inner" id="chatLog">
+          <article class="turn-block">
+            <div class="outcome-line">
+              <span class="outcome-status info"><span class="outcome-dot"></span>Ready</span>
+              <span class="muted">Session director</span>
+            </div>
+            <div class="editorial-body">Describe a groove, harmonic progression, mix move, or arrangement edit. Cadence streams each step and reasoning live as it works inside Ableton Live.</div>
+          </article>
         </div>
       </div>
 
-      <div class="composer-wrap">
-        <div class="suggestions-row" id="suggestionsRow"></div>
-        <div class="composer-box">
-          <textarea
-            id="promptInput"
-            rows="2"
-            placeholder="Describe the groove, harmony, arrangement, or mix edit you want in Live…"
-          ></textarea>
-          <div class="composer-controls">
-            <div class="mode-group">
-              <div class="seg" role="group" aria-label="Execution mode">
-                <button id="modeExecBtn" type="button" class="active">Execute</button>
-                <button id="modePlanBtn" type="button">Plan Only</button>
+      <div class="composer-area">
+        <div class="composer-inner">
+          <div class="suggestions-bar" id="suggestionsRow"></div>
+          <div class="composer-box">
+            <textarea
+              id="promptInput"
+              rows="2"
+              placeholder="Describe the groove, harmony, mix, or arrangement edit…"
+            ></textarea>
+            <div class="composer-bar">
+              <div class="composer-left">
+                <div class="seg" role="group" aria-label="Execution mode">
+                  <button id="modeExecBtn" type="button" class="active">Execute</button>
+                  <button id="modePlanBtn" type="button">Plan only</button>
+                </div>
+                <span class="mode-cue" id="modeCue">Modifies Live</span>
+                <label class="hud-toggle" title="Also show live progress & Cancel inside Ableton Live's native progress dialog">
+                  <input type="checkbox" id="liveHudCheckbox" />
+                  <span>Live HUD</span>
+                </label>
               </div>
-              <span class="muted" id="composerShortcutHint" style="font-size:11px">⌘↵</span>
-            </div>
-            <div class="submit-group">
-              <button id="sendBtn" type="button" class="primary" disabled>Apply to Live</button>
+              <button id="sendBtn" type="button" class="primary" disabled>Apply</button>
             </div>
           </div>
-        </div>
-        <div class="composer-footer">
-          <span id="chatStatus">Ready</span>
-          <span id="modeSafetyNote">Pre-turn snapshot saved automatically</span>
+          <div class="composer-footer">
+            <span id="chatStatus">Ready</span>
+            <span id="modeSafetyNote">Snapshot saved before Live edits</span>
+          </div>
         </div>
       </div>
     </main>
 
-    <!-- Right Pane: Collapsible Inspector -->
-    <aside class="pane right-pane" aria-label="Session inspector">
+    <!-- Right: Inspector -->
+    <aside class="pane right-pane" aria-label="Inspector">
       <div class="tabs" role="tablist">
-        <button class="tab active" data-tab="diff" type="button" role="tab">Diff &amp; DSP</button>
-        <button class="tab" data-tab="chains" type="button" role="tab">Time-Machine</button>
-        <button class="tab" data-tab="prompts" type="button" role="tab">Prompt Kit</button>
-        <button class="tab" data-tab="producer" type="button" role="tab">PRODUCER.md</button>
+        <button class="tab active" data-tab="diff" type="button" role="tab">Changes</button>
+        <button class="tab" data-tab="chains" type="button" role="tab">History</button>
+        <button class="tab" data-tab="prompts" type="button" role="tab">Prompts</button>
+        <button class="tab" data-tab="producer" type="button" role="tab">Memory</button>
       </div>
       <div class="pane-body" id="rightPane"></div>
     </aside>
@@ -1498,23 +1678,22 @@
   <!-- Auth Modal -->
   <div class="modal-backdrop open" id="authModal">
     <div class="modal">
-      <h2>Connect Cadence Web Studio</h2>
+      <h2>Connect to Ableton Live</h2>
       <div class="muted">
-        Paste your local Bridge Admin Token (or Read-Only Token for Plan mode) from Ableton Live →
-        <strong>Cadence: Settings &amp; MCP Bridge</strong>. Stored in browser <code>sessionStorage</code> only.
+        Paste your local Bridge Token from Ableton Live → <strong>Cadence: Settings &amp; MCP Bridge</strong>. Stored in browser <code>sessionStorage</code> only.
       </div>
       <input id="tokenInput" type="password" placeholder="cad_adm_… or cad_ro_…" autocomplete="off" />
-      <div id="authError" style="color:var(--danger);font-size:12px"></div>
-      <div style="display:flex;justify-content:flex-end;gap:8px">
+      <div id="authError" style="color:var(--danger);font-size:12.5px"></div>
+      <div style="display:flex;justify-content:flex-end">
         <button id="connectBtn" type="button" class="primary">Connect</button>
       </div>
     </div>
   </div>
 
-  <!-- Command Palette Modal -->
+  <!-- Command Palette -->
   <div class="modal-backdrop" id="cmdModal">
     <div class="modal" style="width:520px">
-      <input id="cmdSearch" type="text" placeholder="Jump to action, mode, or prompt preset…" autocomplete="off" />
+      <input id="cmdSearch" type="text" placeholder="Search actions, modes, or prompts…" autocomplete="off" />
       <div class="cmd-list" id="cmdList"></div>
     </div>
   </div>
@@ -1529,6 +1708,7 @@
       let activeTab = "diff";
       let planMode = false;
       let sending = false;
+      let activeAbort = null;
       let isPlaying = false;
       let inspectorOpen = window.innerWidth >= 1120;
       let arrangementCollapsed = false;
@@ -1541,6 +1721,7 @@
       let cachedProducer = "";
       let cachedDsp = null;
       let selectedRun = null;
+      let selectedTrackId = null;
 
       const expandedTracks = new Set();
       let trackExpandInitialized = false;
@@ -1571,7 +1752,7 @@
           prompt: "Run a full Broadcast DSP analysis across all tracks (LUFS, True Peak dBTP, stereo phase, key/chords, and cross-track masking), then recommend or apply surgical mix adjustments targeting -6 dBTP headroom.",
         },
         {
-          short: "Deep House Groove",
+          short: "Deep House",
           title: "126 BPM Deep House (A Minor)",
           tag: "Electronic",
           prompt: "Build a 126 BPM deep house groove in A minor: sampled 909 kit with swung hats, warm off-beat sub bass, lush Dub/Rhodes chord stabs, and a 4-bar arrangement cue layout.",
@@ -1579,18 +1760,19 @@
         {
           short: "Arrangement Plan",
           title: "Full Arrangement Plan (Read-Only)",
-          tag: "Plan Mode",
+          tag: "Plan",
           prompt: "Analyze the current session and propose a 64-bar Intro -> Verse -> Build -> Drop -> Breakdown -> Outro arrangement plan with cue points and automation ideas without editing anything yet.",
         },
       ];
 
+      // Restrained musical track palette: apricot, sage, dusty blue, lavender, muted rose, stone
       const TRACK_PALETTE = [
-        { accent: "#F5A547", fill: "rgba(245, 165, 71, 0.20)", border: "rgba(245, 165, 71, 0.48)", note: "#F8C37D" },
-        { accent: "#5EC2B7", fill: "rgba(94, 194, 183, 0.18)", border: "rgba(94, 194, 183, 0.46)", note: "#93DDD5" },
-        { accent: "#7EA8FF", fill: "rgba(126, 168, 255, 0.18)", border: "rgba(126, 168, 255, 0.46)", note: "#AFCBFF" },
-        { accent: "#E28BB7", fill: "rgba(226, 139, 183, 0.18)", border: "rgba(226, 139, 183, 0.45)", note: "#F0B4D3" },
-        { accent: "#A89BF5", fill: "rgba(168, 155, 245, 0.18)", border: "rgba(168, 155, 245, 0.45)", note: "#C6BDF9" },
-        { accent: "#8FA0B5", fill: "rgba(143, 160, 181, 0.18)", border: "rgba(143, 160, 181, 0.42)", note: "#B8C6D6" },
+        { accent: "#E89B6C", fill: "rgba(232, 155, 108, 0.16)", note: "#F2BC98" },
+        { accent: "#74C69D", fill: "rgba(116, 198, 157, 0.15)", note: "#9EDDC0" },
+        { accent: "#7EA8CE", fill: "rgba(126, 168, 206, 0.16)", note: "#A9CBE8" },
+        { accent: "#A594E8", fill: "rgba(165, 148, 232, 0.16)", note: "#C6BBF4" },
+        { accent: "#D4889E", fill: "rgba(212, 136, 158, 0.15)", note: "#E6AFC0" },
+        { accent: "#9898A3", fill: "rgba(152, 152, 163, 0.14)", note: "#C2C2CC" },
       ];
 
       const $ = (id) => document.getElementById(id);
@@ -1608,19 +1790,25 @@
         const t = addEl(stack, "div", "toast" + (tone ? " " + tone : ""), message);
         setTimeout(() => {
           t.style.opacity = "0";
-          t.style.transition = "opacity 180ms ease";
-          setTimeout(() => t.remove(), 200);
-        }, 3600);
+          t.style.transition = "opacity 160ms ease";
+          setTimeout(() => t.remove(), 180);
+        }, 3400);
       }
 
       function trackColorFor(track, index) {
         const name = (track.name || "").toLowerCase();
         if (track.isDrum || /drum|kit|perc|hat|snare|kick/.test(name)) return TRACK_PALETTE[0];
-        if (/rhodes|piano|key|chord|pad|synth|organ/.test(name)) return TRACK_PALETTE[1];
+        if (/rhodes|piano|key|chord|pad|organ/.test(name)) return TRACK_PALETTE[1];
         if (/bass|sub|808|mono|rubber/.test(name)) return TRACK_PALETTE[2];
-        if (/vox|vocal|lead|melody|arp/.test(name)) return TRACK_PALETTE[3];
+        if (/vox|vocal|lead|melody|arp|synth/.test(name)) return TRACK_PALETTE[3];
         if (track.kind === "audio") return TRACK_PALETTE[5];
         return TRACK_PALETTE[index % TRACK_PALETTE.length];
+      }
+
+      function selectTrack(trackId) {
+        selectedTrackId = selectedTrackId === trackId ? null : trackId;
+        renderSessionPane();
+        renderArrangementPreview();
       }
 
       async function api(url, opts = {}) {
@@ -1647,29 +1835,32 @@
 
       function syncSendButton() {
         const btn = $("sendBtn");
-        const hasText = $("promptInput").value.trim().length > 0;
         if (sending) {
-          btn.disabled = true;
-          btn.textContent = planMode ? "Planning…" : "Applying…";
+          btn.disabled = false;
+          btn.className = "stop-btn";
+          btn.textContent = "Stop";
           return;
         }
+        const hasText = $("promptInput").value.trim().length > 0;
+        btn.className = "primary";
         btn.disabled = !hasText;
-        btn.textContent = planMode ? "Create plan" : "Apply to Live";
+        btn.textContent = planMode ? "Plan" : "Apply";
       }
 
       function setMode(isPlan) {
         planMode = Boolean(isPlan);
         $("modeExecBtn").classList.toggle("active", !planMode);
         $("modePlanBtn").classList.toggle("active", planMode);
+        $("modeCue").textContent = planMode ? "Read-only" : "Modifies Live";
         $("modeSafetyNote").textContent = planMode
           ? "Read-only · Live session untouched"
-          : "Pre-turn snapshot saved automatically";
+          : "Snapshot saved before Live edits";
         syncSendButton();
       }
 
       function syncInspectorLayout() {
         $("mainLayout").classList.toggle("inspector-collapsed", !inspectorOpen);
-        $("inspectorToggleBtn").classList.toggle("active-toggle", inspectorOpen);
+        $("inspectorToggleBtn").classList.toggle("is-active", inspectorOpen);
       }
 
       function describeRunOutcome(run) {
@@ -1691,16 +1882,16 @@
           return {
             tone: "warn",
             label: hasChanges ? "Stopped at step limit · Session changed" : "Stopped at step limit · No changes",
-            headline: "Generation stopped at the step limit",
+            headline: "Stopped at step limit",
             footerText: "Stopped at step limit (" + stepRatio + ")" + (hasChanges ? " · Session changed" : " · No changes"),
           };
         }
         if (outcome === "aborted") {
           return {
             tone: "warn",
-            label: "Cancelled",
-            headline: "Run cancelled",
-            footerText: "Run cancelled",
+            label: hasChanges ? "Stopped · Partial changes in Live" : "Stopped",
+            headline: "Run stopped",
+            footerText: hasChanges ? "Stopped · Partial changes in Live" : "Stopped",
           };
         }
         if (outcome === "plan_ready") {
@@ -1732,8 +1923,6 @@
             const arrow = ch.split("->");
             const after = arrow[1] ? arrow[1].trim().replace(/^\[|\]$/g, "") : "";
             if (after) parts.push(after);
-          } else if (ch.startsWith("renamed ")) {
-            parts.push(ch);
           } else {
             parts.push(ch);
           }
@@ -1744,92 +1933,174 @@
         return parts.join(" · ") || "Updated";
       }
 
-      function appendUserMessage(text, mode) {
-        const log = $("chatLog");
-        const wrap = addEl(log, "div", "msg-user");
-        addEl(wrap, "div", "msg-user-meta", mode === "plan" ? "You · Plan Only" : "You · Execute");
-        addEl(wrap, "div", "", text);
-        log.scrollTop = log.scrollHeight;
+      function scrollStreamToBottom() {
+        const stream = $("workspaceStream");
+        stream.scrollTop = stream.scrollHeight;
       }
 
-      function appendRunCard(run) {
+      /* ── Live Turn Controller (Streams Steps & Reasoning -> Final Editorial Turn) ── */
+      function createLiveTurn(promptText, mode) {
         const log = $("chatLog");
+        const block = addEl(log, "article", "turn-block");
+
+        const pRow = addEl(block, "div", "turn-prompt-row");
+        addEl(pRow, "div", "turn-prompt-text", promptText);
+        addEl(pRow, "span", "turn-mode-tag", mode === "plan" ? "Plan only" : "Execute");
+
+        const activity = addEl(block, "div", "live-activity");
+        const head = addEl(activity, "div", "live-head");
+        const left = addEl(head, "div", "live-status-left");
+        addEl(left, "span", "pulse-dot");
+        const actionLabel = addEl(left, "span", "live-action-label", mode === "plan" ? "Reading session & planning…" : "Reading session…");
+        const stepCounter = addEl(head, "span", "mono muted", "Step 1");
+
+        const rail = addEl(activity, "div", "progress-rail");
+        const fill = addEl(rail, "div", "progress-fill");
+
+        const reasoningEl = addEl(activity, "div", "live-reasoning");
+        reasoningEl.style.display = "none";
+
+        const timeline = addEl(activity, "div", "step-timeline");
+
+        const reasoningNotes = [];
+        const recordedSteps = [];
+        let activeRow = null;
+
+        scrollStreamToBottom();
+
+        return {
+          onEvent(ev) {
+            if (ev.step && ev.maxIterations) {
+              stepCounter.textContent = "Step " + ev.step + " / " + ev.maxIterations;
+            }
+            if (typeof ev.progressPct === "number") {
+              fill.style.width = Math.max(6, Math.min(98, ev.progressPct)) + "%";
+            }
+            if (ev.type === "thinking") {
+              actionLabel.textContent = ev.label || "Thinking…";
+              setChatStatus(ev.label || "Thinking…", "info");
+            } else if (ev.type === "reasoning" && (ev.reasoning || ev.label)) {
+              const txt = (ev.reasoning || ev.label).trim();
+              if (txt) {
+                reasoningNotes.push(txt);
+                reasoningEl.style.display = "block";
+                reasoningEl.textContent = txt;
+              }
+            } else if (ev.type === "tool_start") {
+              actionLabel.textContent = ev.label || ev.toolName || "Working…";
+              setChatStatus(actionLabel.textContent, "info");
+              const row = addEl(timeline, "div", "step-row active");
+              const rl = addEl(row, "div", "step-row-left");
+              addEl(rl, "span", "step-mark-run");
+              addEl(rl, "span", "step-row-label", actionLabel.textContent);
+              const dur = addEl(row, "span", "mono muted", "");
+              activeRow = { row, rl, dur, label: actionLabel.textContent, toolName: ev.toolName };
+              recordedSteps.push({ label: actionLabel.textContent, toolName: ev.toolName, ok: true, durationMs: 0 });
+            } else if (ev.type === "tool_end") {
+              const ok = ev.ok !== false;
+              const durText = typeof ev.durationMs === "number" ? Math.round(ev.durationMs) + "ms" : "";
+              if (activeRow) {
+                activeRow.row.classList.remove("active");
+                const mark = activeRow.rl.firstChild;
+                if (mark) {
+                  mark.className = ok ? "step-mark-ok" : "step-mark-fail";
+                  mark.textContent = ok ? "✓" : "✗";
+                }
+                activeRow.dur.textContent = durText;
+                const last = recordedSteps[recordedSteps.length - 1];
+                if (last) {
+                  last.ok = ok;
+                  last.durationMs = ev.durationMs || 0;
+                }
+                activeRow = null;
+              }
+            }
+            scrollStreamToBottom();
+          },
+          finalize(run) {
+            activity.remove();
+            renderEditorialResult(block, run, reasoningNotes, recordedSteps);
+            scrollStreamToBottom();
+          },
+        };
+      }
+
+      function renderEditorialResult(block, run, reasoningNotes, recordedSteps) {
         const desc = describeRunOutcome(run);
-        const card = addEl(log, "div", "msg-assistant tone-" + desc.tone);
 
-        // 1. Outcome header
-        const head = addEl(card, "div", "outcome-row");
-        addEl(head, "span", "outcome-badge " + desc.tone, desc.label);
-        const metaParts = [];
-        if (run.mode) metaParts.push(run.mode === "plan" ? "Plan" : "Execute");
+        const outLine = addEl(block, "div", "outcome-line");
+        const st = addEl(outLine, "span", "outcome-status " + desc.tone);
+        addEl(st, "span", "outcome-dot");
+        st.appendChild(document.createTextNode(desc.label));
+
         if (typeof run.steps === "number" && run.outcome !== "error") {
-          metaParts.push(run.steps + (run.steps === 1 ? " step" : " steps"));
+          addEl(outLine, "span", "mono muted", run.steps + (run.steps === 1 ? " step" : " steps"));
         }
-        addEl(head, "span", "outcome-meta", metaParts.join(" · "));
 
-        // 2. Headline & concise prose
         if (desc.headline) {
-          addEl(card, "div", "msg-headline", desc.headline);
-        }
-        const rawReply = (run.reply || "").trim();
-        const isGenericLimitText = /^Stopped after reaching max agent iterations\b/i.test(rawReply);
-        if (rawReply && !(run.outcome === "stopped_step_limit" && isGenericLimitText)) {
-          addEl(card, "div", "msg-prose", rawReply);
-        } else if (run.outcome === "stopped_step_limit") {
-          const note = run.diff && run.diff.hasChanges
-            ? "Confirmed edits below are already in Live. Send a follow-up prompt to finish remaining details."
-            : "No changes were applied before reaching the step limit.";
-          addEl(card, "div", "msg-prose", note);
+          addEl(block, "div", "editorial-headline", desc.headline);
         }
 
-        // 3. Confirmed Session Changes (preserving removed tracks explicitly)
+        const rawReply = (run.reply || "").trim();
+        const isGenericLimit = /^Stopped after reaching max agent iterations\b/i.test(rawReply);
+        if (rawReply && !(run.outcome === "stopped_step_limit" && isGenericLimit)) {
+          addEl(block, "div", "editorial-body", rawReply);
+        } else if (run.outcome === "stopped_step_limit") {
+          addEl(
+            block,
+            "div",
+            "editorial-body",
+            run.diff && run.diff.hasChanges
+              ? "Confirmed changes below are already in Live. Send a follow-up prompt to continue."
+              : "No changes were applied before reaching the step limit.",
+          );
+        }
+
         const d = run.diff;
         if (d && d.hasChanges) {
-          const block = addEl(card, "div", "changes-block");
-          addEl(block, "div", "changes-title", "Confirmed session changes");
-
+          const table = addEl(block, "div", "changes-table");
+          addEl(table, "div", "changes-label", "Confirmed changes");
           if (d.tempoChange) {
-            const r = addEl(block, "div", "change-row");
+            const r = addEl(table, "div", "change-row");
             addEl(r, "span", "change-key", "Tempo");
             addEl(r, "span", "change-val", d.tempoChange.from + " → " + d.tempoChange.to + " BPM");
           }
           if (d.addedTracks && d.addedTracks.length > 0) {
-            const r = addEl(block, "div", "change-row");
+            const r = addEl(table, "div", "change-row");
             addEl(r, "span", "change-key", d.addedTracks.length === 1 ? "Added track" : "Added tracks");
             addEl(r, "span", "change-val add", "+ " + d.addedTracks.join(", "));
           }
           if (d.removedTracks && d.removedTracks.length > 0) {
-            const r = addEl(block, "div", "change-row");
+            const r = addEl(table, "div", "change-row");
             addEl(r, "span", "change-key", d.removedTracks.length === 1 ? "Removed track" : "Removed tracks");
             addEl(r, "span", "change-val rem", "− " + d.removedTracks.join(", "));
           }
           for (const tc of (d.trackChanges || []).slice(0, 6)) {
-            const r = addEl(block, "div", "change-row");
+            const r = addEl(table, "div", "change-row");
             addEl(r, "span", "change-key", tc.trackName).title = tc.trackName;
             addEl(r, "span", "change-val", summarizeTrackChanges(tc.changes));
           }
           if ((d.cuePointsAdded && d.cuePointsAdded.length) || (d.cuePointsRemoved && d.cuePointsRemoved.length)) {
-            const r = addEl(block, "div", "change-row");
+            const r = addEl(table, "div", "change-row");
             addEl(r, "span", "change-key", "Cue points");
-            const cpText = [
+            const txt = [
               ...(d.cuePointsAdded || []).map((c) => "+ " + c),
               ...(d.cuePointsRemoved || []).map((c) => "− " + c),
             ].join(", ");
-            addEl(r, "span", "change-val", cpText);
+            addEl(r, "span", "change-val", txt);
           }
         }
 
-        // 4. Quick Action Row
         if (run.outcome !== "error") {
-          const actions = addEl(card, "div", "msg-actions");
+          const actions = addEl(block, "div", "action-strip");
           if (d && d.hasChanges) {
-            const playBtn = addEl(actions, "button", "", "▶ Play session");
+            const playBtn = addEl(actions, "button", "", "▶ Play");
             playBtn.type = "button";
             playBtn.onclick = () => triggerTransport("play");
 
-            const reviewBtn = addEl(actions, "button", "", "Review changes");
-            reviewBtn.type = "button";
-            reviewBtn.onclick = () => {
+            const revBtn = addEl(actions, "button", "ghost", "Review changes");
+            revBtn.type = "button";
+            revBtn.onclick = () => {
               selectedRun = run;
               inspectorOpen = true;
               syncInspectorLayout();
@@ -1837,65 +2108,67 @@
             };
           }
           if (run.snapshotId) {
-            const undoRunBtn = addEl(actions, "button", "ghost", "Undo this run");
-            undoRunBtn.type = "button";
-            undoRunBtn.title = "Restore pre-turn snapshot " + run.snapshotId;
-            undoRunBtn.onclick = () => restoreSnapshotById(run.snapshotId, "Restored session to before this run");
+            const undoBtn = addEl(actions, "button", "ghost", "Undo this run");
+            undoBtn.type = "button";
+            undoBtn.title = "Restore pre-turn snapshot " + run.snapshotId;
+            undoBtn.onclick = () => restoreSnapshotById(run.snapshotId, "Restored session to before this run");
           }
         }
 
-        // 5. Collapsible Run Details (tokens, tools, raw diff)
-        const hasDetails =
-          (run.toolTrace && run.toolTrace.length > 0) ||
+        const trace = run.toolTrace || [];
+        const hasTech =
+          trace.length > 0 ||
+          (reasoningNotes && reasoningNotes.length > 0) ||
           (run.usage && run.usage.totalTokens > 0) ||
           Boolean(run.diffSummary && d && d.hasChanges);
 
-        if (hasDetails) {
-          const det = addEl(card, "details", "run-details");
-          const toolCount = (run.toolTrace || []).length;
-          const failCount = (run.toolTrace || []).filter((t) => !t.ok).length;
-          const summaryParts = ["Run details"];
-          if (toolCount > 0) {
-            summaryParts.push(toolCount + (toolCount === 1 ? " tool" : " tools") + (failCount ? " · " + failCount + " failed" : ""));
-          }
-          if (run.usage && run.usage.totalTokens > 0) {
-            summaryParts.push(run.usage.totalTokens.toLocaleString() + " tokens");
-          }
-          addEl(det, "summary", "", summaryParts.join(" · "));
+        if (hasTech) {
+          const det = addEl(block, "details", "tech-disclosure");
+          const parts = ["Activity & technical details"];
+          if (trace.length > 0) parts.push(trace.length + (trace.length === 1 ? " action" : " actions"));
+          if (run.usage && run.usage.totalTokens > 0) parts.push(run.usage.totalTokens.toLocaleString() + " tokens");
+          addEl(det, "summary", "", parts.join(" · "));
 
-          const body = addEl(det, "div", "details-body");
-          if (run.usage && run.usage.totalTokens > 0) {
-            addEl(
-              body,
-              "div",
-              "details-stats",
-              "steps=" + (run.steps || 0) +
-                (run.maxIterations ? "/" + run.maxIterations : "") +
-                " · in=" + (run.usage.inputTokens || 0).toLocaleString() +
-                " · out=" + (run.usage.outputTokens || 0).toLocaleString() +
-                " · total=" + (run.usage.totalTokens || 0).toLocaleString(),
-            );
+          const inner = addEl(det, "div", "disclosure-content");
+          if (reasoningNotes && reasoningNotes.length > 0) {
+            addEl(inner, "div", "reasoning-archive", reasoningNotes.join("\n\n"));
           }
-          if (run.toolTrace && run.toolTrace.length > 0) {
-            const traceWrap = addEl(body, "div", "trace-list");
-            for (const t of run.toolTrace) {
-              const chip = addEl(
-                traceWrap,
-                "span",
-                "trace-chip" + (t.ok ? "" : " fail"),
-                t.name + " " + (t.ok ? "✓" : "✗"),
-              );
-              chip.title = (t.summary || "") + (t.durationMs ? " (" + t.durationMs + " ms)" : "");
+          if (recordedSteps && recordedSteps.length > 0) {
+            const list = addEl(inner, "div", "step-timeline");
+            for (const s of recordedSteps) {
+              const row = addEl(list, "div", "step-row");
+              const rl = addEl(row, "div", "step-row-left");
+              addEl(rl, "span", s.ok ? "step-mark-ok" : "step-mark-fail", s.ok ? "✓" : "✗");
+              addEl(rl, "span", "step-row-label", s.label);
+              if (s.durationMs) addEl(row, "span", "mono muted", Math.round(s.durationMs) + "ms");
+            }
+          } else if (trace.length > 0) {
+            const list = addEl(inner, "div", "step-timeline");
+            for (const t of trace) {
+              const row = addEl(list, "div", "step-row");
+              const rl = addEl(row, "div", "step-row-left");
+              addEl(rl, "span", t.ok ? "step-mark-ok" : "step-mark-fail", t.ok ? "✓" : "✗");
+              addEl(rl, "span", "step-row-label mono", t.name);
+              addEl(row, "span", "mono muted", Math.round(t.durationMs || 0) + "ms");
             }
           }
+          if (run.usage && run.usage.totalTokens > 0) {
+            addEl(
+              inner,
+              "div",
+              "mono muted",
+              "steps " + (run.steps || 0) + (run.maxIterations ? "/" + run.maxIterations : "") +
+                " · in " + (run.usage.inputTokens || 0).toLocaleString() +
+                " · out " + (run.usage.outputTokens || 0).toLocaleString(),
+            );
+          }
           if (run.diffSummary && d && d.hasChanges) {
-            renderDiffPre(body, run.diffSummary);
+            renderDiffPre(inner, run.diffSummary);
           }
         }
-
-        log.scrollTop = log.scrollHeight;
       }
 
+      /* ── Suggestions Bar (No Horizontal Scrollbar) ──────────────────────── */
       function useSamplePrompt(promptText) {
         $("promptInput").value = promptText;
         syncSendButton();
@@ -1906,14 +2179,14 @@
         const row = $("suggestionsRow");
         row.innerHTML = "";
         for (const p of SAMPLE_PROMPTS.slice(0, 3)) {
-          const btn = addEl(row, "button", "suggestion-btn", p.short);
+          const btn = addEl(row, "button", "text-suggestion", p.short);
           btn.type = "button";
           btn.title = p.prompt;
           btn.onclick = () => useSamplePrompt(p.prompt);
         }
 
         const anchor = addEl(row, "div", "menu-anchor");
-        const moreBtn = addEl(anchor, "button", "suggestion-btn", "More ▾");
+        const moreBtn = addEl(anchor, "button", "text-suggestion", "More");
         moreBtn.type = "button";
         moreBtn.id = "moreSuggestionsBtn";
         moreBtn.setAttribute("aria-haspopup", "menu");
@@ -1927,7 +2200,7 @@
           item.type = "button";
           item.setAttribute("role", "menuitem");
           addEl(item, "span", "", p.title);
-          addEl(item, "span", "tag-pill", p.tag);
+          addEl(item, "span", "muted", p.tag);
           item.onclick = () => {
             menu.classList.remove("open");
             moreBtn.setAttribute("aria-expanded", "false");
@@ -1952,7 +2225,7 @@
         if (mb) mb.setAttribute("aria-expanded", "false");
       }
 
-      /* ── Pass 4: Signature Arrangement Preview ──────────────────────────── */
+      /* ── Signature Arrangement Preview ──────────────────────────────────── */
       function buildMidiNotesSvg(clip, noteColor) {
         const notes = Array.isArray(clip.notesPreview) ? clip.notesPreview : [];
         if (notes.length === 0 || !clip.duration || clip.duration <= 0) return null;
@@ -1977,8 +2250,8 @@
           rect.setAttribute("x", x.toFixed(1));
           rect.setAttribute("y", y.toFixed(1));
           rect.setAttribute("width", w.toFixed(1));
-          rect.setAttribute("height", "1.7");
-          rect.setAttribute("rx", "0.6");
+          rect.setAttribute("height", "1.6");
+          rect.setAttribute("rx", "0.5");
           rect.setAttribute("fill", noteColor);
           svg.appendChild(rect);
         }
@@ -1992,7 +2265,7 @@
 
         if (!cachedSession) {
           stats.textContent = "Waiting for session…";
-          addEl(body, "div", "arr-empty", "Connect to Ableton Live to preview your arrangement.");
+          addEl(body, "div", "muted", "Connect to Ableton Live to preview your arrangement.");
           return;
         }
 
@@ -2015,30 +2288,25 @@
         if (allClips.length === 0) {
           stats.textContent = cachedTracks.length + " tracks · " + sigStr;
           if (totalSessionOnly > 0) {
-            const list = addEl(body, "div", "arr-grid");
             cachedTracks.forEach((t, idx) => {
               if (!t.sessionClipCount) return;
-              const row = addEl(list, "div", "arr-fallback-row");
-              const bar = addEl(row, "span", "arr-track-bar");
-              bar.style.background = trackColorFor(t, idx).accent;
-              addEl(row, "strong", "", t.name);
-              addEl(row, "span", "muted", t.sessionClipCount + " Session View clip(s)");
+              const row = addEl(body, "div", "list-row");
+              addEl(row, "span", "", t.name);
+              addEl(row, "span", "mono muted", t.sessionClipCount + " session clips");
+              void idx;
             });
           } else {
-            addEl(body, "div", "arr-empty", "No arrangement clips yet — describe a groove or chord idea below.");
+            addEl(body, "div", "muted", "No arrangement clips yet.");
           }
           return;
         }
 
         if (missingTiming) {
           stats.textContent = cachedTracks.length + " tracks · " + allClips.length + " clips";
-          const list = addEl(body, "div", "arr-grid");
-          cachedTracks.forEach((t, idx) => {
+          cachedTracks.forEach((t) => {
             if (!t.clips || t.clips.length === 0) return;
-            const row = addEl(list, "div", "arr-fallback-row");
-            const bar = addEl(row, "span", "arr-track-bar");
-            bar.style.background = trackColorFor(t, idx).accent;
-            addEl(row, "strong", "", t.name);
+            const row = addEl(body, "div", "list-row");
+            addEl(row, "span", "", t.name);
             addEl(row, "span", "muted", t.clips.map((c) => c.name).join(" · "));
           });
           return;
@@ -2049,55 +2317,56 @@
         const totalBeats = totalBars * bpb;
         const barStride = totalBars <= 8 ? 1 : totalBars <= 16 ? 2 : totalBars <= 32 ? 4 : 8;
 
-        stats.textContent =
-          totalBars + " bars · " +
-          cachedTracks.length + (cachedTracks.length === 1 ? " track · " : " tracks · ") +
-          sigStr;
+        stats.textContent = totalBars + " bars · " + cachedTracks.length + (cachedTracks.length === 1 ? " track · " : " tracks · ") + sigStr;
 
         const grid = addEl(body, "div", "arr-grid" + (isPlaying ? " arr-playing" : ""));
         grid.id = "arrGrid";
 
-        // Ruler row
+        // Ruler with bar numbers + subtle beat ticks
         const rulerRow = addEl(grid, "div", "arr-ruler-row");
-        addEl(rulerRow, "div", "muted mono", "BARS");
+        addEl(rulerRow, "div", "mono muted", "Bars");
         const rulerTrack = addEl(rulerRow, "div", "arr-ruler-track");
 
         for (let bar = 0; bar <= totalBars; bar += barStride) {
           if (bar === totalBars && totalBars % barStride !== 0) continue;
           const pct = (bar / totalBars) * 100;
-          const tick = addEl(rulerTrack, "span", "arr-bar-tick", String(bar + 1));
-          tick.style.left = pct.toFixed(2) + "%";
+          const num = addEl(rulerTrack, "span", "arr-bar-num", String(bar + 1));
+          num.style.left = pct.toFixed(2) + "%";
+        }
+
+        if (totalBars <= 16) {
+          for (let beat = 1; beat < totalBeats; beat++) {
+            if (beat % bpb === 0) continue;
+            const tick = addEl(rulerTrack, "span", "arr-beat-tick");
+            tick.style.left = ((beat / totalBeats) * 100).toFixed(2) + "%";
+          }
         }
 
         for (const cp of cachedSession.cuePoints || []) {
           if (cp.time >= 0 && cp.time <= totalBeats) {
-            const tag = addEl(rulerTrack, "span", "arr-cue-tag", cp.name);
+            const tag = addEl(rulerTrack, "span", "arr-cue-marker", cp.name);
             tag.style.left = ((cp.time / totalBeats) * 100).toFixed(2) + "%";
           }
         }
 
-        // Track lanes in real session order
         cachedTracks.forEach((t, idx) => {
           const pal = trackColorFor(t, idx);
-          const lane = addEl(grid, "div", "arr-lane");
+          const isSel = selectedTrackId === t.handleId;
+          const lane = addEl(grid, "div", "arr-lane" + (isSel ? " selected" : ""));
+          lane.onclick = () => selectTrack(t.handleId);
 
-          const label = addEl(lane, "div", "arr-track-label");
+          const label = addEl(lane, "div", "arr-lane-label");
           label.title = t.name + (t.devices && t.devices.length ? " — " + t.devices.map((d) => d.name).join(" → ") : "");
-          const bar = addEl(label, "span", "arr-track-bar");
+          const bar = addEl(label, "span", "arr-lane-bar");
           bar.style.background = pal.accent;
-          addEl(label, "span", "arr-track-name", t.name);
-          if (t.mute || t.solo) {
-            addEl(label, "span", "track-kind", (t.mute ? "M" : "") + (t.solo ? "S" : ""));
-          }
+          addEl(label, "span", "arr-lane-name", t.name);
 
-          const canvas = addEl(lane, "div", "arr-track-canvas");
-          for (let barIdx = barStride; barIdx < totalBars; barIdx += barStride) {
-            const gl = addEl(canvas, "div", "arr-gridline");
+          const canvas = addEl(lane, "div", "arr-lane-canvas");
+          for (let barIdx = 1; barIdx < totalBars; barIdx++) {
+            const gl = addEl(canvas, "div", barIdx % barStride === 0 ? "arr-barline" : "arr-beatline");
             gl.style.left = ((barIdx / totalBars) * 100).toFixed(2) + "%";
           }
-
-          const playhead = addEl(canvas, "div", "arr-playhead");
-          void playhead;
+          addEl(canvas, "div", "arr-playhead");
 
           for (const c of t.clips || []) {
             const leftPct = Math.max(0, (c.startTime / totalBeats) * 100);
@@ -2106,7 +2375,6 @@
             clipEl.style.left = leftPct.toFixed(2) + "%";
             clipEl.style.width = widthPct.toFixed(2) + "%";
             clipEl.style.background = pal.fill;
-            clipEl.style.borderColor = pal.border;
             clipEl.style.borderLeft = "2px solid " + pal.accent;
 
             const startBar = Math.floor(c.startTime / bpb) + 1;
@@ -2116,12 +2384,12 @@
 
             const svg = buildMidiNotesSvg(c, pal.note);
             if (svg) clipEl.appendChild(svg);
-            addEl(clipEl, "span", "arr-clip-title", c.name);
+            addEl(clipEl, "span", "arr-clip-label", c.name);
           }
         });
       }
 
-      /* ── Pass 4: Flattened Expandable Left Track List ───────────────────── */
+      /* ── Left: Compact Expandable Session Tree ──────────────────────────── */
       function renderSessionPane() {
         const sp = $("sessionPane");
         sp.innerHTML = "";
@@ -2137,25 +2405,23 @@
           }
         }
 
-        // Collapse empty cue points to a single compact row
         const cps = cachedSession.cuePoints || [];
-        if (cps.length === 0) {
-          const row = addEl(sp, "div", "cue-row-compact");
-          addEl(row, "span", "", "Cue points");
-          addEl(row, "span", "mono", "None");
-        } else {
-          const sec = addEl(sp, "div", "cue-section");
-          const row = addEl(sec, "div", "cue-row-compact");
-          row.style.borderBottom = "none";
-          row.style.marginBottom = "0";
-          addEl(row, "span", "", "Cue points");
-          addEl(row, "span", "mono", String(cps.length));
-          const list = addEl(sec, "div", "cue-list");
+        if (cps.length > 0) {
+          const head = addEl(sp, "div", "cue-compact");
+          head.style.borderBottom = "none";
+          head.style.marginBottom = "0";
+          addEl(head, "span", "", "Cue points");
+          addEl(head, "span", "mono", String(cps.length));
+          const list = addEl(sp, "div", "cue-list");
           for (const cp of cps) {
             const item = addEl(list, "div", "cue-item");
             addEl(item, "span", "", cp.name);
             addEl(item, "span", "mono muted", "Bar " + (Math.floor(cp.time / bpb) + 1));
           }
+        } else {
+          const row = addEl(sp, "div", "cue-compact");
+          addEl(row, "span", "", "Cue points");
+          addEl(row, "span", "mono", "None");
         }
 
         const filtered = cachedTracks.filter((t) => {
@@ -2169,43 +2435,49 @@
           const pal = trackColorFor(t, idx);
           const hasClips = (t.clips || []).length > 0;
           const isExpanded = expandedTracks.has(t.handleId);
+          const isSel = selectedTrackId === t.handleId;
 
-          const item = addEl(sp, "div", "track-item");
-          const toggle = addEl(item, "button", "track-toggle");
-          toggle.type = "button";
-          toggle.setAttribute("aria-expanded", String(isExpanded));
-          toggle.onclick = () => {
+          const group = addEl(sp, "div", "track-group" + (isSel ? " selected" : ""));
+          const row = addEl(group, "div", "track-row");
+          row.onclick = () => selectTrack(t.handleId);
+
+          const chev = addEl(row, "button", "track-chevron-btn", hasClips ? (isExpanded ? "▾" : "▸") : "·");
+          chev.type = "button";
+          chev.setAttribute("aria-label", isExpanded ? "Collapse clips" : "Expand clips");
+          chev.onclick = (e) => {
+            e.stopPropagation();
+            if (!hasClips) return;
             if (expandedTracks.has(t.handleId)) expandedTracks.delete(t.handleId);
             else expandedTracks.add(t.handleId);
             renderSessionPane();
           };
 
-          addEl(toggle, "span", "track-chevron", hasClips ? (isExpanded ? "▾" : "▸") : "·");
-          const dot = addEl(toggle, "span", "track-dot");
-          dot.style.background = pal.accent;
-          addEl(toggle, "span", "track-name", t.name).title = t.name;
-          addEl(
-            toggle,
-            "span",
-            "track-kind",
-            (t.kind === "audio" ? "AUD" : "MIDI") + (t.mute ? " · M" : "") + (t.solo ? " · S" : ""),
-          );
+          const sw = addEl(row, "span", "track-swatch");
+          sw.style.background = pal.accent;
+          addEl(row, "span", "track-title", t.name).title = t.name;
+
+          const flags = [];
+          if (t.kind === "audio") flags.push("Audio");
+          if (t.mute) flags.push("M");
+          if (t.solo) flags.push("S");
+          if (flags.length > 0) {
+            addEl(row, "span", "track-tag", flags.join(" · "));
+          }
 
           const devNames = (t.devices || []).map((d) => d.name).join(" → ");
           if (devNames) {
-            const devEl = addEl(item, "div", "track-devices", devNames);
-            devEl.title = devNames;
+            addEl(group, "div", "track-devices", devNames).title = devNames;
           }
 
           if (hasClips && isExpanded) {
-            const clipList = addEl(item, "div", "track-clips");
+            const clipList = addEl(group, "div", "track-clips");
             for (const c of t.clips || []) {
-              const crow = addEl(clipList, "div", "clip-item");
-              const meta = addEl(crow, "div", "clip-item-meta");
-              addEl(meta, "span", "clip-item-name", c.name).title = c.name;
-              addEl(meta, "span", "clip-item-pos", c.startTime + "b · " + c.duration + "b");
+              const crow = addEl(clipList, "div", "clip-row");
+              const info = addEl(crow, "div", "clip-info");
+              addEl(info, "span", "clip-name", c.name).title = c.name;
+              addEl(info, "span", "clip-pos", c.startTime + "b · " + c.duration + "b");
               if (c.kind === "midi") {
-                const dl = addEl(crow, "button", "mid-btn", ".mid");
+                const dl = addEl(crow, "button", "mid-export", ".mid");
                 dl.type = "button";
                 dl.title = "Export " + c.name + ".mid";
                 dl.onclick = (e) => {
@@ -2221,7 +2493,7 @@
         });
 
         if (filtered.length === 0) {
-          addEl(sp, "div", "muted", 'No tracks match "' + q + '".').style.padding = "8px";
+          addEl(sp, "div", "muted", 'No tracks match "' + q + '".').style.padding = "10px 8px";
         }
       }
 
@@ -2242,12 +2514,12 @@
       }
 
       function renderDiffPre(parent, text) {
-        const pre = addEl(parent, "pre", "diff-box");
+        const pre = addEl(parent, "pre", "diff-pre");
         const lines = (text || "No manual changes detected.").split("\n");
         lines.forEach((line, idx) => {
           const span = document.createElement("span");
-          if (line.startsWith("+")) span.className = "diff-line-add";
-          else if (line.startsWith("-")) span.className = "diff-line-rem";
+          if (line.startsWith("+")) span.className = "diff-add";
+          else if (line.startsWith("-")) span.className = "diff-rem";
           span.textContent = line + (idx < lines.length - 1 ? "\n" : "");
           pre.appendChild(span);
         });
@@ -2261,43 +2533,96 @@
         renderRightTab();
       }
 
+      function renderAudioMeters(parent, dsp) {
+        const tracks = Array.isArray(dsp.tracks) ? dsp.tracks : [];
+        if (tracks.length === 0) {
+          addEl(parent, "div", "muted", "No rendered audio clips found on audio tracks.");
+          return;
+        }
+        const wrap = addEl(parent, "div", "meter-group");
+        for (const t of tracks) {
+          const box = addEl(wrap, "div", "meter-track");
+          const head = addEl(box, "div", "meter-track-head");
+          addEl(head, "span", "", t.name);
+          if (t.estimatedKey) addEl(head, "span", "mono muted", t.estimatedKey);
+
+          if (typeof t.lufs === "number" && Number.isFinite(t.lufs)) {
+            const pct = Math.max(4, Math.min(100, ((t.lufs + 36) / 36) * 100));
+            const r = addEl(box, "div", "meter-row");
+            addEl(r, "span", "", "LUFS");
+            const rail = addEl(r, "div", "meter-rail");
+            const bar = addEl(rail, "div", "meter-bar" + (t.lufs > -7 ? " warm" : ""));
+            bar.style.width = pct.toFixed(1) + "%";
+            addEl(r, "span", "meter-val", t.lufs.toFixed(1));
+          }
+          if (typeof t.truePeakDbtp === "number" && Number.isFinite(t.truePeakDbtp)) {
+            const pct = Math.max(4, Math.min(100, ((t.truePeakDbtp + 36) / 36) * 100));
+            const r = addEl(box, "div", "meter-row");
+            addEl(r, "span", "", "Peak");
+            const rail = addEl(r, "div", "meter-rail");
+            const bar = addEl(rail, "div", "meter-bar" + (t.truePeakDbtp > -1.0 ? " hot" : ""));
+            bar.style.width = pct.toFixed(1) + "%";
+            addEl(r, "span", "meter-val", t.truePeakDbtp.toFixed(1) + " dB");
+          }
+          if (typeof t.stereoCorrelation === "number" && Number.isFinite(t.stereoCorrelation)) {
+            const pct = Math.max(4, Math.min(100, ((t.stereoCorrelation + 1) / 2) * 100));
+            const r = addEl(box, "div", "meter-row");
+            addEl(r, "span", "", "Phase");
+            const rail = addEl(r, "div", "meter-rail");
+            const bar = addEl(rail, "div", "meter-bar" + (t.stereoCorrelation < 0 ? " hot" : ""));
+            bar.style.width = pct.toFixed(1) + "%";
+            addEl(r, "span", "meter-val", (t.stereoCorrelation >= 0 ? "+" : "") + t.stereoCorrelation.toFixed(2));
+          }
+          if (typeof t.lufs !== "number" && t.summary) {
+            addEl(box, "div", "muted", t.summary);
+          }
+        }
+
+        if (Array.isArray(dsp.masking) && dsp.masking.length > 0) {
+          addEl(parent, "div", "insp-title", "Masking notes").style.marginTop = "6px";
+          for (const m of dsp.masking) {
+            addEl(parent, "div", "muted", "• " + m.suggestion);
+          }
+        }
+      }
+
       function renderRightTab() {
         const pane = $("rightPane");
         pane.innerHTML = "";
 
         if (activeTab === "diff") {
           if (selectedRun) {
-            const runSec = addEl(pane, "div", "inspector-section");
-            const rHead = addEl(runSec, "div", "section-head");
-            addEl(rHead, "span", "section-title", "Selected Run Changes");
+            const runSec = addEl(pane, "div", "insp-section");
+            const rHead = addEl(runSec, "div", "insp-head");
+            addEl(rHead, "span", "insp-title", "Selected run changes");
             const clearSel = addEl(rHead, "button", "ghost", "Clear");
             clearSel.type = "button";
             clearSel.style.height = "22px";
-            clearSel.style.fontSize = "11px";
+            clearSel.style.fontSize = "11.5px";
             clearSel.onclick = () => {
               selectedRun = null;
               renderRightTab();
             };
             const desc = describeRunOutcome(selectedRun);
-            addEl(runSec, "div", "muted", desc.label + (selectedRun.prompt ? ' · "' + selectedRun.prompt.slice(0, 48) + '"' : ""));
-            renderDiffPre(runSec, selectedRun.diffSummary || "No session changes recorded for this run.");
+            addEl(runSec, "div", "muted", desc.label + (selectedRun.prompt ? ' · "' + selectedRun.prompt.slice(0, 44) + '"' : ""));
+            renderDiffPre(runSec, selectedRun.diffSummary || "No session changes recorded.");
           }
 
-          const diffSec = addEl(pane, "div", "inspector-section");
-          addEl(diffSec, "div", "section-title", "Latest Live Session Diff");
+          const diffSec = addEl(pane, "div", "insp-section");
+          addEl(diffSec, "div", "insp-title", "Latest live diff");
           const latestSnap = cachedSnaps[0];
           if (latestSnap) {
-            addEl(diffSec, "div", "muted", "Live now vs snapshot: " + latestSnap.summary);
+            addEl(diffSec, "div", "muted", "Comparing Live now vs " + latestSnap.summary);
           }
           renderDiffPre(diffSec, cachedDiff && cachedDiff.formatted);
 
-          const dspSec = addEl(pane, "div", "inspector-section");
-          const dspHead = addEl(dspSec, "div", "section-head");
-          addEl(dspHead, "span", "section-title", "Broadcast DSP & Masking");
-          const runBtn = addEl(dspHead, "button", "", "Analyze Audio");
+          const dspSec = addEl(pane, "div", "insp-section");
+          const dspHead = addEl(dspSec, "div", "insp-head");
+          addEl(dspHead, "span", "insp-title", "Audio analysis");
+          const runBtn = addEl(dspHead, "button", "", "Analyze");
           runBtn.type = "button";
-          runBtn.style.height = "24px";
-          runBtn.style.fontSize = "11px";
+          runBtn.style.height = "25px";
+          runBtn.style.fontSize = "12px";
           runBtn.onclick = async () => {
             runBtn.disabled = true;
             runBtn.textContent = "Analyzing…";
@@ -2305,69 +2630,63 @@
               cachedDsp = await api("/api/v1/audio/batch");
               renderRightTab();
             } catch (e) {
-              showToast("DSP analysis failed: " + e.message, "danger");
+              showToast("Audio analysis failed: " + e.message, "danger");
             } finally {
               runBtn.disabled = false;
-              runBtn.textContent = "Analyze Audio";
+              runBtn.textContent = "Analyze";
             }
           };
           if (cachedDsp) {
-            const lines = (cachedDsp.tracks || []).map((t) => t.name + ": " + t.summary);
-            if ((cachedDsp.masking || []).length > 0) {
-              lines.push("", "Masking Conflicts:");
-              for (const m of cachedDsp.masking) lines.push("- " + m.suggestion);
-            }
-            addEl(dspSec, "pre", "diff-box", lines.join("\n") || "No audio clips rendered on audio tracks yet.");
+            renderAudioMeters(dspSec, cachedDsp);
           } else {
-            addEl(dspSec, "div", "muted", "Computes LUFS, True Peak dBTP, stereo phase, key/chords & cross-track masking.");
+            addEl(dspSec, "div", "muted", "Measures LUFS loudness, True Peak headroom, stereo phase, and cross-track masking.");
           }
         } else if (activeTab === "chains") {
-          const snapSec = addEl(pane, "div", "inspector-section");
-          addEl(snapSec, "div", "section-title", "Snapshots (" + cachedSnaps.length + ")");
+          const snapSec = addEl(pane, "div", "insp-section");
+          addEl(snapSec, "div", "insp-title", "Snapshots (" + cachedSnaps.length + ")");
           if (cachedSnaps.length === 0) {
-            addEl(snapSec, "div", "muted", "No snapshots yet. Execute turns save a restore point before editing Live.");
+            addEl(snapSec, "div", "muted", "Execute turns save a restore point before modifying Live.");
           }
           for (const s of cachedSnaps.slice(0, 12)) {
-            const row = addEl(snapSec, "div", "snap-row");
-            const meta = addEl(row, "span", "snap-meta mono", s.command + " · " + s.summary);
-            meta.title = s.id + " — " + s.summary;
-            const rBtn = addEl(row, "button", "", "Restore");
+            const row = addEl(snapSec, "div", "list-row");
+            addEl(row, "span", "list-row-text mono", s.command + " · " + s.summary).title = s.summary;
+            const rBtn = addEl(row, "button", "ghost", "Restore");
             rBtn.type = "button";
-            rBtn.style.height = "22px";
-            rBtn.style.fontSize = "10.5px";
+            rBtn.style.height = "24px";
+            rBtn.style.fontSize = "11.5px";
             rBtn.onclick = () => restoreSnapshotById(s.id, "Restored snapshot: " + s.summary);
           }
 
-          const chainSec = addEl(pane, "div", "inspector-section");
-          addEl(chainSec, "div", "section-title", "Portable FX Chains (" + cachedChains.length + ")");
+          const chainSec = addEl(pane, "div", "insp-section");
+          addEl(chainSec, "div", "insp-title", "FX chains (" + cachedChains.length + ")");
           for (const c of cachedChains) {
-            const row = addEl(chainSec, "div", "snap-row");
-            addEl(row, "span", "snap-meta", c.name);
-            addEl(row, "span", "muted mono", c.devices.map((d) => d.name).join(" + "));
+            const row = addEl(chainSec, "div", "list-row");
+            addEl(row, "span", "list-row-text", c.name);
+            addEl(row, "span", "mono muted", c.devices.map((d) => d.name).join(" + "));
           }
         } else if (activeTab === "prompts") {
-          addEl(pane, "div", "muted", "Load a producer workflow into the composer.");
+          addEl(pane, "div", "muted", "Load a starting direction into the composer.").style.marginBottom = "6px";
           for (const p of SAMPLE_PROMPTS) {
-            const card = addEl(pane, "div", "prompt-kit-item");
-            const top = addEl(card, "div", "section-head");
-            addEl(top, "strong", "", p.title);
-            addEl(top, "span", "tag-pill", p.tag);
-            addEl(card, "div", "muted", p.prompt);
-            const act = addEl(card, "div", "section-head");
+            const row = addEl(pane, "div", "prompt-row");
+            const top = addEl(row, "div", "insp-head");
+            addEl(top, "span", "insp-title", p.title);
+            addEl(top, "span", "muted", p.tag);
+            addEl(row, "div", "muted", p.prompt);
+            const act = addEl(row, "div", "insp-head");
             addEl(act, "span", "");
-            const useBtn = addEl(act, "button", "primary", "Load in composer");
+            const useBtn = addEl(act, "button", "ghost", "Load prompt");
             useBtn.type = "button";
             useBtn.style.height = "24px";
-            useBtn.style.fontSize = "11px";
+            useBtn.style.fontSize = "12px";
             useBtn.onclick = () => useSamplePrompt(p.prompt);
           }
         } else {
-          const pSec = addEl(pane, "div", "inspector-section");
-          addEl(pSec, "div", "section-title", "PRODUCER.md Studio Memory");
+          const pSec = addEl(pane, "div", "insp-section");
+          addEl(pSec, "div", "insp-title", "PRODUCER.md");
           addEl(pSec, "div", "muted", "Your sound preferences, swing feel, and headroom targets — injected into every turn.");
           const ta = addEl(pSec, "textarea", "producer-ta");
           ta.value = cachedProducer;
-          const saveBtn = addEl(pSec, "button", "primary", "Save PRODUCER.md");
+          const saveBtn = addEl(pSec, "button", "primary", "Save memory");
           saveBtn.type = "button";
           saveBtn.onclick = async () => {
             try {
@@ -2423,8 +2742,8 @@
         cachedProducer = prodRes.content || "";
 
         const badge = $("liveBadge");
-        badge.className = "conn-pill ok";
-        $("liveBadgeText").textContent = oscRes.connected ? "Live + OSC" : "Bridge Ready";
+        badge.className = "conn-status ok";
+        $("liveBadgeText").textContent = oscRes.connected ? "Live + OSC" : "Bridge ready";
         $("tempoBadge").textContent =
           session.tempo.toFixed(1) + " BPM · " + session.timeSignature.numerator + "/" + session.timeSignature.denominator;
         $("trackCount").textContent = cachedTracks.length + (cachedTracks.length === 1 ? " track" : " tracks");
@@ -2443,47 +2762,122 @@
         renderRightTab();
       }
 
+      /* ── Streaming SSE Chat Sender ──────────────────────────────────────── */
       async function sendPrompt() {
+        if (sending && activeAbort) {
+          activeAbort.abort();
+          return;
+        }
         const text = $("promptInput").value.trim();
         if (!text || sending) return;
+
         sending = true;
+        activeAbort = new AbortController();
         const mode = planMode ? "plan" : "execute";
+        const showInLiveHud = Boolean($("liveHudCheckbox").checked);
         $("promptInput").value = "";
         syncSendButton();
-        appendUserMessage(text, mode);
-        setChatStatus(mode === "plan" ? "Creating session plan…" : "Applying changes in Live…", "info");
+
+        const liveTurn = createLiveTurn(text, mode);
+        setChatStatus(mode === "plan" ? "Reading session & planning…" : "Reading session…", "info");
+
+        let finalResult = null;
+        let streamError = null;
+        let refreshTimer = null;
+        const scheduleLiveRefresh = () => {
+          if (refreshTimer) return;
+          refreshTimer = setTimeout(() => {
+            refreshTimer = null;
+            refreshAll().catch(() => {});
+          }, 350);
+        };
 
         try {
-          const res = await api("/api/v1/chat", {
+          const res = await fetch("/api/v1/chat/stream", {
             method: "POST",
-            body: { sessionId: chatSessionId, prompt: text, mode },
+            headers: {
+              "Content-Type": "application/json",
+              ...(token ? { Authorization: "Bearer " + token } : {}),
+            },
+            body: JSON.stringify({ sessionId: chatSessionId, prompt: text, mode, showInLiveHud }),
+            signal: activeAbort.signal,
           });
-          const runRecord = Object.assign({ prompt: text }, res);
-          appendRunCard(runRecord);
+
+          if (!res.ok) {
+            const ct = res.headers.get("content-type") || "";
+            const errBody = ct.includes("json") ? await res.json() : { error: await res.text() };
+            throw new Error(errBody.error || "HTTP " + res.status);
+          }
+
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let boundary;
+            while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+              const rawFrame = buffer.slice(0, boundary);
+              buffer = buffer.slice(boundary + 2);
+              if (!rawFrame.trim() || rawFrame.startsWith(":")) continue;
+
+              let eventName = "message";
+              const dataLines = [];
+              for (const line of rawFrame.split("\n")) {
+                if (line.startsWith("event:")) eventName = line.slice(6).trim();
+                else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+              }
+              if (dataLines.length === 0) continue;
+              let payload;
+              try {
+                payload = JSON.parse(dataLines.join("\n"));
+              } catch {
+                continue;
+              }
+
+              if (eventName === "result") {
+                finalResult = payload;
+              } else if (eventName === "error") {
+                streamError = payload.error || "Stream error";
+              } else if (eventName === "session_update") {
+                scheduleLiveRefresh();
+              } else {
+                liveTurn.onEvent(Object.assign({ type: eventName }, payload));
+              }
+            }
+          }
+
+          if (streamError) throw new Error(streamError);
+          if (!finalResult) throw new Error("Stream ended without a final result.");
+
+          const runRecord = Object.assign({ prompt: text }, finalResult);
+          liveTurn.finalize(runRecord);
           const desc = describeRunOutcome(runRecord);
           setChatStatus(desc.footerText, desc.tone);
           await refreshAll();
         } catch (err) {
-          if (!$("promptInput").value.trim()) {
+          const isAbort = err && err.name === "AbortError";
+          if (!isAbort && !$("promptInput").value.trim()) {
             $("promptInput").value = text;
           }
-          const failRecord = {
-            prompt: text,
-            mode,
-            outcome: "error",
-            reply: err.message || "Request failed.",
-            diff: { hasChanges: false },
-            steps: 0,
-          };
-          appendRunCard(failRecord);
+          const failRecord = isAbort
+            ? { prompt: text, mode, outcome: "aborted", reply: "Stopped by user.", diff: { hasChanges: false }, steps: 0 }
+            : { prompt: text, mode, outcome: "error", reply: err.message || "Request failed.", diff: { hasChanges: false }, steps: 0 };
+          liveTurn.finalize(failRecord);
           const desc = describeRunOutcome(failRecord);
           setChatStatus(desc.footerText, desc.tone);
+          if (isAbort) await refreshAll().catch(() => {});
         } finally {
+          if (refreshTimer) clearTimeout(refreshTimer);
           sending = false;
+          activeAbort = null;
           syncSendButton();
         }
       }
 
+      /* ── Command Palette ────────────────────────────────────────────────── */
       function openCmdPalette() {
         closeAllPopovers();
         $("cmdModal").classList.add("open");
@@ -2499,13 +2893,13 @@
       function renderCmdList() {
         const q = ($("cmdSearch").value || "").trim().toLowerCase();
         const actions = [
-          { label: "Switch to " + (planMode ? "Execute" : "Plan Only") + " Mode", hint: "Mode", run: () => setMode(!planMode) },
+          { label: "Switch to " + (planMode ? "Execute" : "Plan only") + " mode", hint: "Mode", run: () => setMode(!planMode) },
           { label: (inspectorOpen ? "Hide" : "Show") + " Inspector", hint: "View", run: () => { inspectorOpen = !inspectorOpen; syncInspectorLayout(); } },
-          { label: "Run Broadcast Audio DSP", hint: "DSP", run: () => { inspectorOpen = true; syncInspectorLayout(); switchRightTab("diff"); } },
-          { label: "Mix A/B Toggle", hint: "Mix", run: () => $("abBtn").click() },
+          { label: "Run Audio Analysis", hint: "DSP", run: () => { inspectorOpen = true; syncInspectorLayout(); switchRightTab("diff"); } },
+          { label: "Toggle Mix A/B", hint: "Mix", run: () => $("abBtn").click() },
           { label: "Undo Last Snapshot", hint: "Restore", run: () => $("undoBtn").click() },
           { label: "Export Full Session MIDI (.mid)", hint: "Export", run: () => $("exportMidiBtn").click() },
-          { label: "Refresh Session State", hint: "Sync", run: () => refreshAll() },
+          { label: "Refresh Session", hint: "Sync", run: () => refreshAll() },
           ...SAMPLE_PROMPTS.map((p) => ({
             label: "Prompt: " + p.title,
             hint: p.tag,
@@ -2519,7 +2913,7 @@
           const btn = addEl(list, "button", "cmd-item");
           btn.type = "button";
           addEl(btn, "span", "", a.label);
-          addEl(btn, "span", "tag-pill", a.hint);
+          addEl(btn, "span", "muted", a.hint);
           btn.onclick = () => {
             closeCmdPalette();
             a.run();
@@ -2527,7 +2921,7 @@
         }
       }
 
-      // Event bindings
+      // Bindings
       document.querySelectorAll(".tab").forEach((el) => {
         el.addEventListener("click", () => switchRightTab(el.dataset.tab));
       });
@@ -2620,12 +3014,12 @@
         await api("/api/v1/chat/" + encodeURIComponent(chatSessionId), { method: "DELETE" }).catch(() => {});
         selectedRun = null;
         $("chatLog").innerHTML = "";
-        appendRunCard({
-          outcome: "plan_ready",
-          mode: "plan",
-          steps: 0,
-          reply: "Started a fresh conversation. Describe what you want to build or edit in Live.",
-        });
+        const block = addEl($("chatLog"), "article", "turn-block");
+        const outLine = addEl(block, "div", "outcome-line");
+        const st = addEl(outLine, "span", "outcome-status info");
+        addEl(st, "span", "outcome-dot");
+        st.appendChild(document.createTextNode("Ready"));
+        addEl(block, "div", "editorial-body", "Started a fresh session conversation.");
         setChatStatus("Ready", "");
         renderRightTab();
       };
@@ -2654,9 +3048,6 @@
 
       $("oscPlayBtn").onclick = () => triggerTransport("play");
       $("oscStopBtn").onclick = () => triggerTransport("stop");
-
-      const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
-      $("composerShortcutHint").textContent = isMac ? "⌘↵" : "Ctrl+Enter";
 
       renderSuggestionsBar();
       syncInspectorLayout();

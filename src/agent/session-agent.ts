@@ -57,8 +57,84 @@ export interface SessionAgentTurnResult {
 }
 
 export interface SessionAgentEvent {
-  type: "thinking" | "tool_start" | "tool_end" | "diff" | "done";
+  type: "thinking" | "reasoning" | "tool_start" | "tool_end" | "session_update" | "diff" | "done";
   label: string;
+  step?: number;
+  maxIterations?: number;
+  progressPct?: number;
+  toolName?: string;
+  readOnly?: boolean;
+  ok?: boolean;
+  durationMs?: number;
+  reasoning?: string;
+}
+
+export function humanizeToolActivity(toolName: string, args: Record<string, unknown> = {}): string {
+  const str = (k: string): string => (typeof args[k] === "string" && args[k].trim() ? args[k].trim() : "");
+  const num = (k: string): number | null => (typeof args[k] === "number" && Number.isFinite(args[k]) ? args[k] : null);
+
+  switch (toolName) {
+    case "get_session_overview":
+      return "Reading session layout";
+    case "get_mixer_state":
+      return "Inspecting mixer levels & sends";
+    case "get_device_params":
+      return "Reading device parameters";
+    case "list_drum_kits":
+      return "Browsing Ableton Drum Kits";
+    case "load_drum_kit":
+      return str("kit_name") ? `Loading Drum Kit "${str("kit_name")}"` : "Loading Drum Kit";
+    case "search_samples":
+      return str("query") ? `Searching samples for "${str("query")}"` : "Searching sample library";
+    case "set_tempo":
+      return num("tempo") !== null ? `Setting tempo to ${num("tempo")} BPM` : "Updating tempo";
+    case "create_midi_track":
+      return str("name") ? `Creating MIDI track "${str("name")}"` : "Creating MIDI track";
+    case "create_audio_track":
+      return str("name") ? `Creating audio track "${str("name")}"` : "Creating audio track";
+    case "delete_track":
+      return "Removing track";
+    case "set_track_state":
+      return str("name") ? `Updating track "${str("name")}"` : "Updating track state";
+    case "insert_device":
+      return str("device_name") ? `Adding ${str("device_name")}` : "Inserting device";
+    case "delete_device":
+      return "Removing device";
+    case "set_device_params":
+      return "Sculpting device parameters";
+    case "create_midi_clip":
+      return str("clip_name") ? `Writing MIDI clip "${str("clip_name")}"` : "Writing MIDI clip";
+    case "edit_midi_clip":
+      return "Editing MIDI clip notes";
+    case "clear_track_clips":
+      return "Clearing track clips";
+    case "create_audio_clip":
+      return "Placing audio clip";
+    case "create_cue_point":
+      return str("name") ? `Adding cue "${str("name")}"` : "Adding cue point";
+    case "research_music_style":
+      return str("query") ? `Researching style: ${str("query").slice(0, 42)}` : "Researching musical style";
+    case "save_style_skill":
+      return "Saving style reference";
+    case "listen_to_audio":
+      return "Listening to Live audio";
+    case "batch_analyze_audio":
+      return "Analyzing LUFS, True Peak & masking";
+    case "critique_midi_clip":
+      return "Checking groove, harmony & dynamics";
+    case "osc_status":
+      return "Checking CadenceOSC connection";
+    case "osc_write_automation":
+      return "Writing clip automation";
+    case "load_plugin_or_preset":
+      return str("query") ? `Loading "${str("query")}" from Browser` : "Loading Browser preset";
+    case "set_mixer":
+      return "Adjusting mixer balance";
+    default: {
+      const cleaned = toolName.replace(/_/g, " ");
+      return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    }
+  }
 }
 
 function assertLocalCompactSafety(config: CadenceConfig): void {
@@ -218,7 +294,19 @@ export class CadenceSessionAgent {
     };
 
     const specs = listMcpTools(toolScope, config.localCompact);
+    const specByName = new Map(specs.map((s) => [s.name, s]));
     const toolTrace: AgentToolTraceEntry[] = [];
+    const maxIterations = input.maxIterations ?? (requestedMode === "plan" ? 5 : 20);
+    let activeStep = 1;
+
+    const emit = (ev: SessionAgentEvent): void => {
+      input.onEvent?.(ev);
+      if (ev.type === "tool_start" || ev.type === "thinking") {
+        this.opts.osc?.showStatusMessage(`Cadence: ${ev.label}`);
+      } else if (ev.type === "done") {
+        this.opts.osc?.showStatusMessage("Cadence: Finished");
+      }
+    };
 
     const agentTools: AgentTool[] = specs.map((spec) => ({
       def: {
@@ -232,7 +320,17 @@ export class CadenceSessionAgent {
       } as ToolDef,
       handler: async (args) => {
         const t0 = performance.now();
-        input.onEvent?.({ type: "tool_start", label: spec.name });
+        const humanLabel = humanizeToolActivity(spec.name, args);
+        const progressPct = Math.min(94, Math.round((activeStep / Math.max(1, maxIterations)) * 88) + 4);
+        emit({
+          type: "tool_start",
+          label: humanLabel,
+          step: activeStep,
+          maxIterations,
+          progressPct,
+          toolName: spec.name,
+          readOnly: spec.readOnly,
+        });
         try {
           const result = await executeMcpTool(spec.name, args, mcpCtx);
           let extractedAudio: AudioAttachment | undefined;
@@ -253,7 +351,25 @@ export class CadenceSessionAgent {
             durationMs,
             summary: json.length > 160 ? `${json.slice(0, 157)}…` : json,
           });
-          input.onEvent?.({ type: "tool_end", label: `${spec.name} (${durationMs}ms)` });
+          emit({
+            type: "tool_end",
+            label: humanLabel,
+            step: activeStep,
+            maxIterations,
+            progressPct,
+            toolName: spec.name,
+            readOnly: spec.readOnly,
+            ok: true,
+            durationMs,
+          });
+          if (!spec.readOnly) {
+            emit({
+              type: "session_update",
+              label: humanLabel,
+              step: activeStep,
+              toolName: spec.name,
+            });
+          }
           return extractedAudio ? { text: json, audioAttachments: [extractedAudio] } : json;
         } catch (err) {
           const msg = (err as Error).message;
@@ -265,15 +381,28 @@ export class CadenceSessionAgent {
             durationMs,
             summary: msg,
           });
-          input.onEvent?.({ type: "tool_end", label: `${spec.name} FAILED: ${msg}` });
+          emit({
+            type: "tool_end",
+            label: `${humanLabel} (${msg})`,
+            step: activeStep,
+            maxIterations,
+            progressPct,
+            toolName: spec.name,
+            readOnly: spec.readOnly,
+            ok: false,
+            durationMs,
+          });
           throw err;
         }
       },
     }));
 
-    input.onEvent?.({
+    emit({
       type: "thinking",
-      label: requestedMode === "plan" ? "Planning session changes…" : "Working inside Live session…",
+      label: requestedMode === "plan" ? "Reading session & planning…" : "Reading session…",
+      step: 1,
+      maxIterations,
+      progressPct: 6,
     });
 
     const messages: ChatMessage[] = [
@@ -282,7 +411,6 @@ export class CadenceSessionAgent {
       { role: "user", content: userMessageContent },
     ];
 
-    const maxIterations = input.maxIterations ?? (requestedMode === "plan" ? 5 : 20);
     const res = await runAgent({
       provider,
       messages,
@@ -290,8 +418,31 @@ export class CadenceSessionAgent {
       maxIterations,
       requireFirstTool: false,
       signal: input.signal,
-      onProgress: (label) => input.onEvent?.({ type: "thinking", label }),
+      onEvent: (ev) => {
+        if (ev.type === "step_start") {
+          activeStep = ev.step;
+          if (ev.step > 1) {
+            const pct = Math.min(92, Math.round(((ev.step - 1) / Math.max(1, ev.maxIterations)) * 88) + 6);
+            emit({
+              type: "thinking",
+              label: requestedMode === "plan" ? `Refining plan (step ${ev.step})…` : `Thinking (step ${ev.step})…`,
+              step: ev.step,
+              maxIterations: ev.maxIterations,
+              progressPct: pct,
+            });
+          }
+        } else if (ev.type === "reasoning") {
+          emit({
+            type: "reasoning",
+            label: ev.text,
+            reasoning: ev.text,
+            step: ev.step,
+            maxIterations,
+          });
+        }
+      },
     });
+    void specByName;
 
     const hitIterationLimit = Boolean(res.hitIterationLimit);
     const outcome: AgentRunOutcome = res.aborted

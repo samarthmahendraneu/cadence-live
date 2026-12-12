@@ -361,6 +361,13 @@ export class AbletonOscSidecar {
     return reply.map((v) => String(v));
   }
 
+  showStatusMessage(message: string): void {
+    if (!this.config.oscEnabled) return;
+    const text = message.trim().slice(0, 180);
+    if (!text) return;
+    void this.send("/cadence/show_message", [text]).catch(() => {});
+  }
+
   close(): void {
     for (const list of this.waiters.values()) {
       for (const w of list) {

@@ -224,6 +224,12 @@ class CadenceOSC(ControlSurface):
         song = self.song()
         if addr == "/live/test":
             self._reply("/live/test", ["ok"])
+        elif addr == "/cadence/show_message" and len(args) >= 1:
+            msg = str(args[0])[:180]
+            try:
+                self.show_message(msg)
+            except Exception:
+                pass
         elif addr == "/live/song/start_playing":
             song.start_playing()
         elif addr == "/live/song/continue_playing":

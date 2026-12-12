@@ -156,7 +156,7 @@ test("v2 Web Studio, REST chat/diff/AB/MIDI routes, and built cadence CLI v2 com
     assert.equal(studioRes.status, 200);
     const html = await studioRes.text();
     assert.match(html, /Cadence Web Studio/);
-    assert.match(html, /Apply to Live/);
+    assert.match(html, /Live HUD/);
     assert.match(html, /Arrangement/);
     assert.equal(html.includes(cfg.bridgeAdminToken), false);
     assert.equal(html.includes(cfg.bridgeReadOnlyToken), false);
@@ -291,4 +291,105 @@ test("v2 Studio Agent reports stopped_step_limit honestly when maxIterations is 
   assert.ok(res.snapshotId);
 
   fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("POST /api/v1/chat/stream emits live SSE steps, reasoning, session_update, and supports Ableton Live HUD", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-sse-"));
+  const host = createDemoLiveHost(tmp);
+  const snapshots = new SnapshotStore(tmp);
+  const cfg = {
+    ...createDefaultConfig(),
+    bridgeEnabled: true,
+    bridgeHost: "127.0.0.1",
+    bridgePort: 0,
+  };
+
+  let hudCalls = 0;
+  const hudUpdates: string[] = [];
+  const origHud = host.ui.withinProgressDialog.bind(host.ui);
+  host.ui.withinProgressDialog = async (title, opts, cb) => {
+    hudCalls++;
+    return origHud(title, opts, async (update, sig) =>
+      cb(async (txt, pct) => {
+        hudUpdates.push(txt);
+        await update(txt, pct);
+      }, sig),
+    );
+  };
+
+  let turn = 0;
+  const streamProvider: LLMProvider = {
+    id: "mock",
+    model: "mock-reasoning",
+    async complete(): Promise<ChatCompletionResponse> {
+      turn++;
+      if (turn === 1) {
+        return {
+          message: {
+            content: null,
+            reasoning: "Creating a dedicated Sub Bass track before writing notes.",
+            tool_calls: [
+              {
+                id: "tc_sub",
+                type: "function",
+                function: {
+                  name: "create_midi_track",
+                  arguments: JSON.stringify({ name: "Sub Bass", instrument: "Drift" }),
+                },
+              },
+            ],
+          },
+          usage: { inputTokens: 15, outputTokens: 10, totalTokens: 25 },
+        };
+      }
+      return {
+        message: { content: "Added Sub Bass with Drift." },
+        usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
+      };
+    },
+  };
+
+  const srv = new CadenceBridgeServer(host, snapshots, cfg, {
+    storageDir: tmp,
+    providerOverride: streamProvider,
+  });
+
+  try {
+    const { url } = await srv.start();
+
+    // Read-only token must be denied execute mode on /api/v1/chat/stream
+    const denied = await fetch(`${url}/api/v1/chat/stream`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.bridgeReadOnlyToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "Add track", mode: "execute" }),
+    });
+    assert.equal(denied.status, 403);
+
+    const res = await fetch(`${url}/api/v1/chat/stream`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "sse-1",
+        prompt: "Add a Sub Bass track",
+        mode: "execute",
+        showInLiveHud: true,
+      }),
+    });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") ?? "", /text\/event-stream/);
+    const raw = await res.text();
+    assert.match(raw, /event: thinking/);
+    assert.match(raw, /event: reasoning/);
+    assert.match(raw, /Creating a dedicated Sub Bass track/);
+    assert.match(raw, /event: tool_start/);
+    assert.match(raw, /Creating MIDI track \\"Sub Bass\\"/);
+    assert.match(raw, /event: tool_end/);
+    assert.match(raw, /event: session_update/);
+    assert.match(raw, /event: result/);
+    assert.equal(hudCalls, 1);
+    assert.ok(hudUpdates.some((u) => u.includes("Sub Bass")));
+  } finally {
+    await srv.stop();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
