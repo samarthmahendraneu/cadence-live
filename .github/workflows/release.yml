@@ -33,19 +33,43 @@ jobs:
           npm test
           bash scripts/bench_and_chaos.sh
 
-      - name: Package .ablx and CLI archive
+      - name: Package .ablx, CLI archive & release notes
         run: |
           npm run package
           mkdir -p release-assets
           cp Cadence-*.ablx release-assets/
           VERSION="$(node -p "require('./package.json').version")"
-          tar -czf "release-assets/cadence-cli-${VERSION}.tar.gz" dist/cli.mjs package.json LICENSE README.md
+          tar -czf "release-assets/cadence-cli-${VERSION}.tar.gz" dist/cli.mjs sidecar/cadence-audio-tap docs/INSTALL.md package.json LICENSE README.md
           (cd release-assets && sha256sum * > checksums.sha256)
           cat release-assets/checksums.sha256
+          VERSION="$VERSION" node -e '
+            const fs = require("node:fs");
+            const ver = process.env.VERSION;
+            const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
+            const escaped = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const re = new RegExp(`^## \\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=^## \\[|(?![\\s\\S]))`, "m");
+            const match = changelog.match(re);
+            const body = match
+              ? match[1].trim()
+              : `Cadence v${ver} release. See [docs/INSTALL.md](docs/INSTALL.md) for installation instructions.`;
+            const footer = [
+              "",
+              "---",
+              "",
+              "### Quick Install",
+              `- **Ableton Live 12 Extension:** Download \`Cadence-${ver}.ablx\` and drag it into **Ableton Live 12 -> Settings -> Extensions**.`,
+              `- **CLI, CadenceOSC & macOS Audio Tap:** Extract \`cadence-cli-${ver}.tar.gz\` and follow [docs/INSTALL.md](https://github.com/samarthmahendraneu/cadence-live/blob/main/docs/INSTALL.md).`,
+              `- **Checksums:** Verify downloads against \`checksums.sha256\`.`,
+            ].join("\n");
+            fs.writeFileSync("release-assets/RELEASE_NOTES.md", body + "\n" + footer + "\n");
+          '
 
-      - name: Publish GitHub Release
+      - name: Draft GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
+          name: "Cadence ${{ github.ref_name }}"
+          body_path: release-assets/RELEASE_NOTES.md
           generate_release_notes: true
           files: |
             release-assets/*.ablx
