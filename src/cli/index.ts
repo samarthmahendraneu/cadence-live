@@ -3,7 +3,9 @@ import * as path from "node:path";
 import { CadenceBridgeServer } from "../bridge/server.js";
 import {
   captureAbletonAudio,
+  DEFAULT_AUDIO_TAP_PORT,
   installAudioTapHelper,
+  startAudioTapHttpServer,
 } from "../core/audio/live-capture.js";
 import { sliceWavFileToDirectory } from "../core/audio/slicer.js";
 import { analyzeWavFile, compareWavAnalyses } from "../core/audio/wav-analyzer.js";
@@ -173,6 +175,7 @@ Usage:
   cadence midi export-pack <outDir> [--url U] [--token T] [--demo] [--json]
   cadence audio analyze <file.wav> [--ref <ref.wav>] [--bpm N] [--slice-out <dir>] [--json]
   cadence audio tap-install [--json]
+  cadence audio tap-serve [--port 38422] [--json]
   cadence audio listen [--file <file.wav|.mp3>] [--duration 8] [--bpm 120] [--question "..."] [--json]
   cadence producer <init|show> [--json]
   cadence chain list [--json]
@@ -633,6 +636,30 @@ async function main(): Promise<void> {
       console.log(`Installed macOS CoreAudio Tap helper -> ${res.appDir}`);
       console.log("Note: On first capture, grant macOS System Settings -> Privacy & Security -> Screen & System Audio Recording access if prompted.");
     }
+    return;
+  }
+
+  if (cmd === "audio" && sub === "tap-serve") {
+    const { config } = cfgMgr.load();
+    const port = strFlag("--port") ? Number(strFlag("--port")) : DEFAULT_AUDIO_TAP_PORT;
+    const srv = await startAudioTapHttpServer({
+      storageDir: cfgMgr.storageDir,
+      token: config.bridgeAdminToken,
+      port,
+    });
+    if (asJson) {
+      console.log(JSON.stringify({ ok: true, url: srv.url, port: srv.port }));
+    } else {
+      console.log(`Cadence Audio Tap Server listening on ${srv.url} (127.0.0.1 loopback only, Bearer-authenticated)`);
+      console.log("Leave running while using Web Studio (/studio) or MCP so Ableton ExtensionHost can capture Master audio. Ctrl+C to stop.");
+    }
+    await new Promise<void>((resolve) => {
+      const shutdown = () => {
+        void srv.close().then(resolve);
+      };
+      process.once("SIGINT", shutdown);
+      process.once("SIGTERM", shutdown);
+    });
     return;
   }
 

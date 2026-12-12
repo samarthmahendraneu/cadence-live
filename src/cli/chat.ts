@@ -7,6 +7,12 @@ import {
   snapshotToLightState,
 } from "../agent/session-diff.js";
 import { executeMcpTool, type MixABController } from "../bridge/mcp-handler.js";
+import {
+  DEFAULT_AUDIO_TAP_PORT,
+  isAudioTapInstalled,
+  startAudioTapHttpServer,
+  type AudioTapServerHandle,
+} from "../core/audio/live-capture.js";
 import { FxChainStore } from "../core/chains/store.js";
 import type { ConfigManager } from "../core/config.js";
 import { loadProducerProfile } from "../core/memory/producer-profile.js";
@@ -52,7 +58,7 @@ async function fetchJson<T>(url: string, token: string, opts?: { method?: string
     method: opts?.method ?? "GET",
     headers,
     body: opts?.body !== undefined ? JSON.stringify(opts.body) : undefined,
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(240_000),
   });
   const text = await res.text();
   let parsed: unknown = {};
@@ -241,6 +247,20 @@ export async function runCadenceChat(opts: ChatCliOptions): Promise<void> {
     return { output: out, payload: res };
   };
 
+  let tapServer: AudioTapServerHandle | null = null;
+  if (!opts.demo && !opts.once && isAudioTapInstalled(opts.cfgMgr.storageDir)) {
+    try {
+      const cfg = opts.cfgMgr.load().config;
+      tapServer = await startAudioTapHttpServer({
+        storageDir: opts.cfgMgr.storageDir,
+        token: cfg.bridgeAdminToken,
+        port: DEFAULT_AUDIO_TAP_PORT,
+      });
+    } catch {
+      // Ignore EADDRINUSE if another tap-serve or chat instance is already running
+    }
+  }
+
   try {
     if (opts.once !== undefined) {
       const res = await handleInput(opts.once);
@@ -249,7 +269,8 @@ export async function runCadenceChat(opts: ChatCliOptions): Promise<void> {
     }
 
     console.log(
-      `Cadence Chat v${CADENCE_VERSION} (${opts.demo ? "demo offline studio" : `connected to ${baseUrl}`}) · mode=${mode}`,
+      `Cadence Chat v${CADENCE_VERSION} (${opts.demo ? "demo offline studio" : `connected to ${baseUrl}`}) · mode=${mode}` +
+        (tapServer ? ` · audio-tap=${tapServer.url}` : ""),
     );
     console.log("Type /help for slash commands, Ctrl+C or /exit to quit.\n");
 
@@ -274,6 +295,9 @@ export async function runCadenceChat(opts: ChatCliOptions): Promise<void> {
       rl.close();
     }
   } finally {
+    if (tapServer) {
+      await tapServer.close().catch(() => {});
+    }
     osc.close();
   }
 }

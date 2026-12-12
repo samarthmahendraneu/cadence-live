@@ -7,6 +7,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { executeMcpTool } from "../../src/bridge/mcp-handler.js";
 import { encodePcm16Wav, prepareAudioForModel } from "../../src/core/audio/audio-encoder.js";
+import { getAudioTapPaths, startAudioTapHttpServer } from "../../src/core/audio/live-capture.js";
 import { parseWavHeader } from "../../src/core/audio/wav-analyzer.js";
 import { createDefaultConfig } from "../../src/core/config.js";
 import { SnapshotStore } from "../../src/core/snapshots/store.js";
@@ -293,6 +294,63 @@ test("listen_to_audio MCP tool works with WAV files & Audio tracks, surfaces sil
     assert.match(silentRes.warning ?? "", /near-silent/);
     assert.equal(silentRes.__audioAttachment, undefined);
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("startAudioTapHttpServer enforces auth & path containment inside storageDir/captures", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-tap-srv-"));
+  const paths = getAudioTapPaths(tmp);
+  assert.ok(paths.capturesDir.startsWith(tmp));
+
+  const token = "cad_adm_test_tap_token_1234567890";
+  const srv = await startAudioTapHttpServer({
+    storageDir: tmp,
+    token,
+    port: 0,
+    _captureFn: async ({ outPath }) => {
+      writeToneWav(outPath, 24000, 1, 0.5, 0.3);
+      return { mode: "mock_tap" };
+    },
+  });
+
+  try {
+    // Health endpoint works without auth
+    const h = await fetch(`${srv.url}/health`);
+    assert.equal(h.status, 200);
+    const hj = (await h.json()) as { ok: boolean };
+    assert.equal(hj.ok, true);
+
+    // Unauthenticated POST /capture -> 401
+    const unauth = await fetch(`${srv.url}/capture`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ durationSec: 1 }),
+    });
+    assert.equal(unauth.status, 401);
+
+    // Path traversal -> 400
+    const trav = await fetch(`${srv.url}/capture`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ durationSec: 1, outPath: path.join(tmp, "..", "escape.wav") }),
+    });
+    assert.equal(trav.status, 400);
+
+    // Valid authenticated capture writes inside storageDir/captures
+    const okRes = await fetch(`${srv.url}/capture`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ durationSec: 1 }),
+    });
+    assert.equal(okRes.status, 200);
+    const okJson = (await okRes.json()) as { ok: boolean; wavPath: string; mode: string };
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.mode, "mock_tap");
+    assert.ok(fs.realpathSync(okJson.wavPath).startsWith(fs.realpathSync(paths.capturesDir)));
+    assert.ok(fs.existsSync(okJson.wavPath));
+  } finally {
+    await srv.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

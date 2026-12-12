@@ -387,6 +387,7 @@ const TOOLS: McpToolSpec[] = [
         startBeat: args.start_beat !== undefined ? Number(args.start_beat) : undefined,
         durationSec: args.duration_sec !== undefined ? Number(args.duration_sec) : 8,
         mono: args.mono !== undefined ? Boolean(args.mono) : true,
+        bridgeAdminToken: ctx.config?.bridgeAdminToken,
       });
 
       const question =

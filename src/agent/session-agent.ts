@@ -281,7 +281,7 @@ export class CadenceSessionAgent {
       provider,
       messages,
       tools: agentTools,
-      maxIterations: input.maxIterations ?? (requestedMode === "plan" ? 5 : 14),
+      maxIterations: input.maxIterations ?? (requestedMode === "plan" ? 5 : 20),
       requireFirstTool: false,
       signal: input.signal,
       onProgress: (label) => input.onEvent?.({ type: "thinking", label }),
