@@ -41,3 +41,16 @@ test("SkillRegistry installs custom Markdown skills safely and injects matching 
 
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+test("SkillRegistry selects the included community genre packs for common names", () => {
+  const reg = new SkillRegistry();
+  for (const [prompt, title] of [
+    ["Make a dub techno loop", "# Techno Reference"],
+    ["Make an R&B beat", "# R&B Reference"],
+    ["Write an afro-swing groove", "# Afroswing Reference"],
+    ["Build a drum & bass break", "# DnB (Drum and Bass) Reference"],
+    ["Build a deep house groove", "# House / Techno / Four-on-the-Floor Reference"],
+  ]) {
+    assert.ok(reg.select({ role: "unknown", prompt }).includes(title), prompt);
+  }
+});

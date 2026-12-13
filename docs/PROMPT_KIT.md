@@ -147,3 +147,55 @@ preview and other models can use the measured dynamics and spectrum. If a
 sample is silent or cannot be decoded, try a different candidate. After
 choosing, ask Cadence to load the winning file into Simpler or map it to the
 intended Drum Rack pad.
+
+---
+
+## 12. Community Genre Prompts
+
+These examples are starting points for Live 12. They still need hands-on
+verification. If you try one, share your model, Live version, and what worked
+in the [community verification matrix](https://github.com/samarthmahendraneu/cadence-live/issues/1).
+
+### Techno
+
+```text
+Build a 16-bar techno loop at 130 BPM in A minor. Use a sampled Drum Rack
+with a kick on every beat, offbeat open hats, and a short clap on the backbeat.
+Add a rolling synth bass and a short minor stab. Open the stab filter over
+the build and pull the bass out briefly before the kick returns.
+```
+
+### House
+
+```text
+Build an 8-bar house groove at 124 BPM in D minor. Use a sampled four-on-the-floor
+kick, offbeat hats, and short bass stabs between kicks. Add syncopated electric
+piano chords with a short delay. Keep the low end clear when the kick and bass play.
+```
+
+### R&B
+
+```text
+Build a laid-back R&B loop at 85 BPM in E minor. Use a sampled kit with a soft
+backbeat and lightly swung hats. Play Em9, Am9, Cmaj9, and B7 on electric piano.
+Add a warm bass with space between chord changes, then a sparse call-and-response
+melody. Check that the melodic parts sit in distinct registers.
+```
+
+### Afroswing
+
+```text
+Build an 8-bar Afroswing loop with a syncopated kick, a light clap, and a few
+offbeat percussion accents. Use short electric piano chords, a G minor pentatonic
+lead, and a bass pattern that leaves room for the kick. Vary the percussion
+between the first and second four-bar phrases.
+```
+
+### Drum and Bass
+
+```text
+Build a 4-bar drum and bass loop at 174 BPM in C-sharp minor. If a break is
+available in my sample library, slice it into a Drum Rack. Otherwise use a
+sampled kit. Keep the kick and snare anchors clear, add a rolling Reese bass,
+and use a sparse pad so the break stays audible.
+```

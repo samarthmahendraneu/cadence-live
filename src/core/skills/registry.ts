@@ -11,6 +11,10 @@ import skillReggaeton from "../../skills/reggaeton.md";
 import skillMelody from "../../skills/melody.md";
 import skillBass from "../../skills/bass.md";
 import skillSoundDesign from "../../skills/sound-design.md";
+import skillTechno from "../../skills/techno.md";
+import skillRb from "../../skills/rb.md";
+import skillAfroswing from "../../skills/afroswing.md";
+import skillDnb from "../../skills/dnb.md";
 
 export interface SkillPack {
   id: string;
@@ -35,7 +39,31 @@ const BUILTIN_SKILLS: SkillPack[] = [
   {
     id: "house",
     content: skillHouse,
-    keywords: /house|techno|four.?on.?the.?floor|deep house|tech house|edm|dance|club|rave/i,
+    keywords: /house|four.?on.?the.?floor|deep house|tech house|edm|dance|club|rave/i,
+    source: "builtin",
+  },
+  {
+    id: "techno",
+    content: skillTechno,
+    keywords: /\btechno\b/i,
+    source: "builtin",
+  },
+  {
+    id: "rb",
+    content: skillRb,
+    keywords: /\br\s*(?:&|and|n)\s*b\b|\brhythm and blues\b/i,
+    source: "builtin",
+  },
+  {
+    id: "afroswing",
+    content: skillAfroswing,
+    keywords: /\bafro[-\s]?swing\b/i,
+    source: "builtin",
+  },
+  {
+    id: "dnb",
+    content: skillDnb,
+    keywords: /\bd\s*(?:&|n)\s*b\b|\bdrum\s*(?:&|and|n)\s*bass\b|\bjungle\b/i,
     source: "builtin",
   },
   {
