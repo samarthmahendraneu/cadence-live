@@ -84,6 +84,12 @@ export function inferSampleCategory(filePath: string): SampleCategory {
   if (/(synth|pad|lead|keys|piano|rhodes|brass|string|pluck|organ)/.test(lower)) return "synth";
   if (/(fx|riser|sweep|downlifter|impact|noise)/.test(lower)) return "fx";
   if (/(loop|break|top)/.test(lower)) return "loop";
+
+  // Match additional one-shot names only after existing rules, including loops.
+  const filename = lower.split(/[\\/]/).pop()!;
+  if (/(?:^|[^a-z0-9])bd(?:[^a-z0-9]|$)/.test(filename)) return "kick";
+  if (/(?:^|[^a-z0-9])sd(?:[^a-z0-9]|$)/.test(filename)) return "snare";
+  if (/(?:^|[^a-z0-9])(?:closed|open)[\s_-]+hat(?:[^a-z0-9]|$)/.test(filename)) return "hihat";
   return "other";
 }
 

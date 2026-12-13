@@ -91,6 +91,25 @@ test("sample audition keeps A/B/C labels across unavailable entries and delivers
   }
 });
 
+test("sample categories recognize drum abbreviations and separator variants", async (t) => {
+  const examples = [
+    ["Closed-Hat.wav", "hihat"],
+    ["Open_Hat.wav", "hihat"],
+    ["BD_01.wav", "kick"],
+    ["SD_01.wav", "snare"],
+    ["Pack_BD_02.wav", "kick"],
+    ["C:\\Samples\\Pack_SD_02.wav", "snare"],
+    ["ABCD_SDcard_01.wav", "other"],
+    ["Closed-Hatch.wav", "other"],
+    ["808_BD_01.wav", "808"],
+    ["Open_Hat_Loop.wav", "loop"],
+    ["/samples/Snare/Closed-Hat.wav", "snare"],
+  ] as const;
+  for (const [filename, category] of examples) {
+    await t.test(filename, () => assert.equal(inferSampleCategory(filename), category));
+  }
+});
+
 test("library indexer categorizes, scans user/splice/custom sample dirs, persists, and searches cleanly", () => {
   assert.equal(inferSampleCategory("/samples/Kicks/808_Kick.wav"), "808");
   assert.equal(inferSampleCategory("/samples/One Shots/Kick Punchy.wav"), "kick");
