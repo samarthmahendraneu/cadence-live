@@ -10,6 +10,7 @@ import {
 import { analyzeWavFile } from "../core/audio/wav-analyzer.js";
 import { FxChainStore } from "../core/chains/store.js";
 import type { CadenceConfig } from "../core/config.js";
+import { loadLibraryIndex, rescanLibrary, inferPluginRole } from "../core/library/indexer.js";
 import { loadProducerProfile, saveProducerProfile } from "../core/memory/producer-profile.js";
 import { encodeMidiFile } from "../core/midi/smf.js";
 import { clipColorForTrack, type MidiNote } from "../core/music/theory.js";
@@ -544,6 +545,66 @@ export async function handleRestRequest(opts: {
       opts.agents?.delete(sessionId);
       return { status: 200, body: { ok: true, sessionId } };
     }
+  }
+
+  if (method === "GET" && pathname === "/api/v1/library/summary") {
+    const idx = loadLibraryIndex(storageDir, opts.config?.extraSampleDirs);
+    const presets = idx.presets ?? [];
+    const pluginRoles = { instrument: 0, audio_effect: 0, midi_effect: 0, unknown: 0 };
+    for (const p of idx.plugins) {
+      const r = p.role ?? inferPluginRole(p.name, p.vendor ?? p.path);
+      pluginRoles[r] += 1;
+    }
+    const packs = [...new Set(presets.filter((p) => p.source === "factory_packs").map((p) => p.pack))].sort();
+    return {
+      status: 200,
+      body: {
+        scannedAt: idx.scannedAt,
+        syncedFromLiveBrowser: Boolean(idx.syncedFromLiveBrowser),
+        plugins: idx.plugins.length,
+        pluginRoles,
+        presets: presets.length,
+        audioEffects: presets.filter((p) => p.kind === "audio_effect").length,
+        midiEffects: presets.filter((p) => p.kind === "midi_effect").length,
+        kits: idx.kits.length,
+        samples: idx.samples.length,
+        packs,
+      },
+    };
+  }
+
+  if (method === "POST" && pathname === "/api/v1/library/scan") {
+    const denied = requireAdmin();
+    if (denied) return denied;
+    const activeCfg = opts.getConfig?.() ?? opts.config;
+    const { index, usedLiveBrowser } = await rescanLibrary({
+      storageDir,
+      extraSampleDirs: activeCfg?.extraSampleDirs,
+      osc: opts.osc,
+    });
+    const presets = index.presets ?? [];
+    const pluginRoles = { instrument: 0, audio_effect: 0, midi_effect: 0, unknown: 0 };
+    for (const p of index.plugins) {
+      const r = p.role ?? inferPluginRole(p.name, p.vendor ?? p.path);
+      pluginRoles[r] += 1;
+    }
+    const packs = [...new Set(presets.filter((p) => p.source === "factory_packs").map((p) => p.pack))].sort();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        scannedAt: index.scannedAt,
+        usedLiveBrowser,
+        plugins: index.plugins.length,
+        pluginRoles,
+        presets: presets.length,
+        audioEffects: presets.filter((p) => p.kind === "audio_effect").length,
+        midiEffects: presets.filter((p) => p.kind === "midi_effect").length,
+        kits: index.kits.length,
+        samples: index.samples.length,
+        packs,
+      },
+    };
   }
 
   return { status: 404, body: { error: `Unknown endpoint: ${method} ${pathname}` } };

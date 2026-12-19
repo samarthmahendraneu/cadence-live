@@ -1103,3 +1103,94 @@ test("Windows WASAPI sidecar source implements the shared tap CLI contract", () 
   assert.ok(fs.existsSync(readmePath), "sidecar/cadence-audio-tap-windows/README.md must exist");
   assert.match(fs.readFileSync(readmePath, "utf8"), /wasapi_process_loopback/);
 });
+
+test("captureAbletonAudio uses backToArranger + continuePlaying (and atomic playRange when available)", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-continue-play-"));
+  const host = createDemoLiveHost(tmp);
+
+  try {
+    const oscCalls: string[] = [];
+    const mockOsc = {
+      isEnabled: () => true,
+      ping: async () => {
+        oscCalls.push("ping");
+        return { enabled: true, connected: true, host: "127.0.0.1", sendPort: 11000, receivePort: 11001 };
+      },
+      getTransportState: async () => {
+        oscCalls.push("getTransportState");
+        return { isPlaying: false, tempo: 60, currentBeat: 0, loopEnabled: false };
+      },
+      backToArranger: async () => {
+        oscCalls.push("backToArranger");
+      },
+      setLoop: async (enabled: boolean, startBeat?: number, lengthBeats?: number) => {
+        oscCalls.push(`setLoop:${enabled}:${startBeat ?? ""}:${lengthBeats ?? ""}`);
+      },
+      setPlayhead: async (beat: number) => {
+        oscCalls.push(`setPlayhead:${beat}`);
+      },
+      play: async () => {
+        oscCalls.push("play");
+      },
+      continuePlaying: async () => {
+        oscCalls.push("continuePlaying");
+      },
+      stop: async () => {
+        oscCalls.push("stop");
+      },
+    } as unknown as AbletonOscSidecar;
+
+    await captureAbletonAudio({
+      host,
+      osc: mockOsc,
+      storageDir: tmp,
+      source: "ableton_live",
+      startBar: 118,
+      bars: 2,
+      _captureOverride: async ({ outPath }) => {
+        writeToneWav(outPath, 44100, 2, 1.0, 0.25);
+      },
+    });
+
+    assert.equal(oscCalls[0], "ping");
+    assert.equal(oscCalls[1], "getTransportState");
+    assert.equal(oscCalls[2], "backToArranger");
+    assert.ok(oscCalls[3]!.startsWith("setLoop:true:468:"));
+    assert.equal(oscCalls[4], "setPlayhead:468");
+    assert.equal(oscCalls[5], "continuePlaying");
+    assert.ok(!oscCalls.includes("play"), "Should use continuePlaying instead of play so Live starts at Bar 118");
+    assert.equal(oscCalls[6], "stop");
+
+    const atomicCalls: string[] = [];
+    const atomicOsc = {
+      isEnabled: () => true,
+      ping: async () => ({ enabled: true, connected: true, host: "127.0.0.1", sendPort: 11000, receivePort: 11001 }),
+      getTransportState: async () => ({ isPlaying: false, tempo: 72, currentBeat: 0, loopEnabled: false }),
+      playRange: async (startBeat: number, lengthBeats: number, loopEnabled: boolean) => {
+        atomicCalls.push(`playRange:${startBeat}:${lengthBeats}:${loopEnabled}`);
+      },
+      setLoop: async (enabled: boolean) => {
+        atomicCalls.push(`setLoop:${enabled}`);
+      },
+      stop: async () => {
+        atomicCalls.push("stop");
+      },
+    } as unknown as AbletonOscSidecar;
+
+    await captureAbletonAudio({
+      host,
+      osc: atomicOsc,
+      storageDir: tmp,
+      source: "ableton_live",
+      startBar: 33,
+      bars: 2,
+      _captureOverride: async ({ outPath }) => {
+        writeToneWav(outPath, 44100, 2, 0.5, 0.25);
+      },
+    });
+    assert.ok(atomicCalls[0]!.startsWith("playRange:128:"));
+    assert.ok(atomicCalls.includes("stop"));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -24,6 +24,7 @@ import {
   scanLocalLibrary,
   searchDrumKits,
   searchPlugins,
+  searchPresets,
   searchSamples,
   syncLibraryIndexToAbletonData,
 } from "../core/library/indexer.js";
@@ -871,13 +872,14 @@ async function main(): Promise<void> {
         scannedAt: index.scannedAt,
         coreLibraryDir: index.coreLibraryDir,
         kits: index.kits.length,
+        presets: index.presets?.length ?? 0,
         samples: index.samples.length,
         plugins: index.plugins.length,
       };
       console.log(
         asJson
           ? JSON.stringify(out, null, 2)
-          : `Indexed ${out.kits} drum kits, ${out.samples} samples, ${out.plugins} VST3/AU plugins -> ${savedPath}${syncedPaths.length ? ` (synced to Ableton Extensions Data: ${syncedPaths.join(", ")})` : ""}`,
+          : `Indexed ${out.kits} drum kits, ${out.presets} pack presets, ${out.samples} samples, ${out.plugins} VST3/AU plugins -> ${savedPath}${syncedPaths.length ? ` (synced to Ableton Extensions Data: ${syncedPaths.join(", ")})` : ""}`,
       );
       return;
     }
@@ -886,14 +888,19 @@ async function main(): Promise<void> {
       const query = positionals[2] ?? "";
       const index = loadLibraryIndex(cfgMgr.storageDir, config.extraSampleDirs);
       const kits = kind === "all" || kind === "kits" ? searchDrumKits(index, query, 20) : [];
+      const presets = kind === "all" || kind === "presets" ? searchPresets(index, query, { limit: 20 }) : [];
       const samples = kind === "all" || kind === "samples" ? searchSamples(index, query, undefined, 20) : [];
       const plugins = kind === "all" || kind === "plugins" ? searchPlugins(index, query, undefined, 20) : [];
       if (asJson) {
-        console.log(JSON.stringify({ query, kind, kits, samples, plugins }, null, 2));
+        console.log(JSON.stringify({ query, kind, kits, presets, samples, plugins }, null, 2));
       } else {
         if (kits.length) {
           console.log(`Drum Kits (${kits.length}):`);
-          for (const k of kits) console.log(`  - ${k.name} [${k.source}]`);
+          for (const k of kits) console.log(`  - ${k.name} [${k.pack ?? k.source}]`);
+        }
+        if (presets.length) {
+          console.log(`Pack Presets (${presets.length}):`);
+          for (const p of presets) console.log(`  - ${p.name} [${p.pack} · ${p.kind}]`);
         }
         if (samples.length) {
           console.log(`Samples (${samples.length}):`);
@@ -903,7 +910,7 @@ async function main(): Promise<void> {
           console.log(`Plugins (${plugins.length}):`);
           for (const p of plugins) console.log(`  - ${p.name} [${p.format.toUpperCase()}]`);
         }
-        if (!kits.length && !samples.length && !plugins.length) {
+        if (!kits.length && !presets.length && !samples.length && !plugins.length) {
           console.log(`No matches for "${query}". Run "cadence library scan" first if empty.`);
         }
       }

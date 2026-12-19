@@ -571,14 +571,21 @@ function isTransientFlipError(err: unknown): boolean {
 }
 
 function enqueueFlipMutation<T>(fn: () => Promise<T>): Promise<T> {
+  const retryDelaysMs = [80, 180];
   const run = async (): Promise<T> => {
-    try {
-      return await fn();
-    } catch (err) {
-      if (!isTransientFlipError(err)) throw err;
-      await new Promise((r) => setTimeout(r, 80));
-      return fn();
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+      try {
+        return await fn();
+      } catch (err) {
+        lastErr = err;
+        if (!isTransientFlipError(err) || attempt >= retryDelaysMs.length) {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+      }
     }
+    throw lastErr;
   };
   const next = flipMutationQueue.then(run, run);
   flipMutationQueue = next.then(

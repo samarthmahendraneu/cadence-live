@@ -433,3 +433,178 @@ test("Master track alias, master-bus FX chain, delete_device substring match, an
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("batch_actions runs multiple actions in one call, handles partial errors, and track-name resolution works across tools", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-batch-"));
+  const host = createDemoLiveHost(tmp);
+  const snapshots = new SnapshotStore(tmp);
+  const ctx = { host, snapshots, scope: "admin" as const, storageDir: tmp };
+
+  try {
+    // 1. batch_actions creates multiple cue points + tracks + mixer moves + blocks nested batch_actions
+    const batchRes = (await executeMcpTool(
+      "batch_actions",
+      {
+        actions: [
+          { tool: "create_cue_point", args: { time_beats: 0, name: "Intro" } },
+          { tool: "create_cue_point", args: { time_beats: 16, name: "Build" } },
+          { tool: "create_cue_point", args: { time_beats: 32, name: "Drop" } },
+          { tool: "create_midi_track", args: { name: "Felt Piano" } },
+          { tool: "set_mixer", args: { track_id: "Felt Piano", volume: 0.72 } },
+          { tool: "batch_actions", args: { actions: [] } },
+        ],
+      },
+      ctx,
+    )) as { total: number; succeeded: number; failed: number; results: Array<{ tool: string; ok: boolean; error?: string }> };
+
+    assert.equal(batchRes.total, 6);
+    assert.equal(batchRes.succeeded, 5);
+    assert.equal(batchRes.failed, 1);
+    assert.match(batchRes.results[5]!.error ?? "", /Nested batch_actions is not allowed/);
+    assert.ok(host.song.cuePoints.some((c) => c.name === "Intro" && c.time === 0));
+    assert.ok(host.song.cuePoints.some((c) => c.name === "Drop" && c.time === 32));
+    assert.ok(host.song.tracks.some((t) => t.name === "Felt Piano"));
+
+    // 2. load_sample_to_simpler and critique_midi_clip accept track name (not just handleId)
+    const sampleRes = (await executeMcpTool(
+      "load_sample_to_simpler",
+      { track_id: "Felt Piano", sample_path: "/tmp/wood_tap.wav" },
+      ctx,
+    )) as { trackName: string; sampleFilePath: string };
+    assert.equal(sampleRes.trackName, "Felt Piano");
+    assert.equal(sampleRes.sampleFilePath, "/tmp/wood_tap.wav");
+
+    const clipRes = (await executeMcpTool(
+      "create_midi_clip",
+      {
+        track_id: "Felt Piano",
+        start_beat: 0,
+        duration_beats: 8,
+        notes: [
+          { pitch: 60, start_time: 0, duration: 2, velocity: 85 },
+          { pitch: 64, start_time: 2, duration: 2, velocity: 80 },
+        ],
+      },
+      ctx,
+    )) as { handleId: string };
+
+    const critique = (await executeMcpTool(
+      "critique_midi_clip",
+      { track_id: "Felt Piano", clip_id: clipRes.handleId },
+      ctx,
+    )) as { score: number };
+    assert.ok(Number.isFinite(critique.score));
+
+    // 3. osc_write_automation supports device_name='mixer' (volume/panning/sends) on both arrangement and session views
+    const mixerCalls: Array<{ mode: string; devRef: number | string; paramRef: number | string }> = [];
+    const mockMixerOsc = {
+      isEnabled: () => true,
+      writeArrangementAutomation: async (_ti: number, _ci: number, devRef: number | string, paramRef: number | string) => {
+        mixerCalls.push({ mode: "arrangement", devRef, paramRef });
+        return { ok: true, writtenPoints: 4 };
+      },
+      writeClipAutomation: async (_ti: number, _ci: number, devRef: number | string, paramRef: number | string) => {
+        mixerCalls.push({ mode: "session", devRef, paramRef });
+        return { ok: true, writtenPoints: 2 };
+      },
+    } as unknown as AbletonOscSidecar;
+
+    const arrMixRes = (await executeMcpTool(
+      "osc_write_automation",
+      {
+        track_id: "Felt Piano",
+        clip_index: 0,
+        device_name: "mixer",
+        param_name: "send a",
+        points: [{ time: 0, value: 0.1 }, { time: 4, value: 0.8 }],
+      },
+      { ...ctx, osc: mockMixerOsc },
+    )) as { ok: boolean; clipId?: string };
+    assert.equal(arrMixRes.ok, true);
+    assert.equal(arrMixRes.clipId, clipRes.handleId);
+
+    const sessMixRes = (await executeMcpTool(
+      "osc_write_automation",
+      {
+        view: "session",
+        track_id: "Felt Piano",
+        clip_index: 0,
+        device_name: "mixer",
+        param_name: "volume",
+        points: [{ time: 0, value: 0.85 }, { time: 4, value: 0.0 }],
+      },
+      { ...ctx, osc: mockMixerOsc },
+    )) as { ok: boolean };
+    assert.equal(sessMixRes.ok, true);
+    assert.deepEqual(mixerCalls, [
+      { mode: "arrangement", devRef: "mixer", paramRef: "send a" },
+      { mode: "session", devRef: "mixer", paramRef: "volume" },
+    ]);
+
+    // 4. batch_actions aborts cleanly mid-batch when signal is aborted
+    const ctrl = new AbortController();
+    let seenBeforeAbort = 0;
+    await assert.rejects(
+      () =>
+        executeMcpTool(
+          "batch_actions",
+          {
+            actions: [
+              { tool: "create_cue_point", args: { time_beats: 64, name: "Before Abort" } },
+              { tool: "create_cue_point", args: { time_beats: 80, name: "Should Not Run" } },
+            ],
+          },
+          {
+            ...ctx,
+            signal: ctrl.signal,
+            onBatchAction: (ev) => {
+              if (ev.phase === "end") {
+                seenBeforeAbort++;
+                ctrl.abort();
+              }
+            },
+          },
+        ),
+      /Request aborted/,
+    );
+    assert.equal(seenBeforeAbort, 1);
+    assert.ok(!host.song.cuePoints.some((c) => c.name === "Should Not Run"));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("REST /api/v1/library/summary and /api/v1/library/scan index plugins & effects cleanly", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-rest-lib-"));
+  const host = createDemoLiveHost(tmp);
+  const snapshots = new SnapshotStore(tmp);
+  const cfg = createDefaultConfig();
+  cfg.bridgeEnabled = true;
+  cfg.bridgePort = 0;
+
+  const srv = new CadenceBridgeServer(host, snapshots, cfg, { storageDir: tmp });
+  try {
+    const { url } = await srv.start();
+    const scanRes = await fetch(`${url}/api/v1/library/scan`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(scanRes.status, 200);
+    const scanJson = (await scanRes.json()) as { ok: boolean; plugins: number; presets: number; kits: number };
+    assert.equal(scanJson.ok, true);
+    assert.equal(typeof scanJson.plugins, "number");
+    assert.equal(typeof scanJson.presets, "number");
+
+    const sumRes = await fetch(`${url}/api/v1/library/summary`, {
+      headers: { Authorization: `Bearer ${cfg.bridgeReadOnlyToken}` },
+    });
+    assert.equal(sumRes.status, 200);
+    const sumJson = (await sumRes.json()) as { pluginRoles: { audio_effect: number }; packs: string[] };
+    assert.equal(typeof sumJson.pluginRoles.audio_effect, "number");
+    assert.ok(Array.isArray(sumJson.packs));
+  } finally {
+    await srv.stop();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

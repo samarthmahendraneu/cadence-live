@@ -3,23 +3,100 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as zlib from "node:zlib";
 import { executeMcpTool, listMcpTools } from "../../src/bridge/mcp-handler.js";
 import { encodePcm16Wav } from "../../src/core/audio/audio-encoder.js";
 import { parseWavHeader } from "../../src/core/audio/wav-analyzer.js";
 import { createDefaultConfig } from "../../src/core/config.js";
 import {
+  inferPluginRole,
   inferSampleCategory,
+  isLibraryIndexStale,
   loadLibraryIndex,
+  mergeBrowserInventoryIntoIndex,
+  rescanLibrary,
   saveLibraryIndex,
   scanLocalLibrary,
   searchDrumKits,
   searchPlugins,
+  searchPresets,
   searchSamples,
   type LibraryIndex,
 } from "../../src/core/library/indexer.js";
 import { SnapshotStore } from "../../src/core/snapshots/store.js";
 import { createDemoLiveHost } from "../../src/live/adapter.js";
 import { buildPadsIntoRack } from "../../src/live/drum-kits.js";
+import type { AbletonOscSidecar } from "../../src/sidecar/osc-client.js";
+
+test("sample audition keeps A/B/C labels across unavailable entries and delivers a single WAV", async () => {
+  const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-sample-audition-"));
+  try {
+    const paths = ["A.wav", "B.flac", "C.aiff"].map((file) => path.join(storageDir, file));
+    const sampleRate = 24000;
+    const wave = Float32Array.from({ length: 4800 }, (_, i) => 0.5 * Math.sin(2 * Math.PI * 200 * i / sampleRate));
+    fs.writeFileSync(paths[0], encodePcm16Wav(wave, sampleRate, 1));
+
+    const aiff = Buffer.alloc(54 + wave.length * 4);
+    aiff.write("FORM", 0);
+    aiff.writeUInt32BE(aiff.length - 8, 4);
+    aiff.write("AIFFCOMM", 8);
+    aiff.writeUInt32BE(18, 16);
+    aiff.writeUInt16BE(2, 20);
+    aiff.writeUInt32BE(wave.length, 22);
+    aiff.writeUInt16BE(16, 26);
+    aiff.writeUInt16BE(0x400d, 28);
+    aiff.writeBigUInt64BE(0xbb80000000000000n, 30); // 24000 Hz, extended precision
+    aiff.write("SSND", 38);
+    aiff.writeUInt32BE(aiff.length - 46, 42);
+    for (let i = 0; i < wave.length; i++) {
+      aiff.writeInt16BE(Math.round(wave[i] * 8192), 54 + i * 4);
+      aiff.writeInt16BE(Math.round(wave[i] * 8192), 56 + i * 4);
+    }
+    fs.writeFileSync(paths[2], aiff);
+    saveLibraryIndex(storageDir, {
+      version: 1,
+      scannedAt: new Date().toISOString(),
+      coreLibraryDir: null,
+      kits: [],
+      plugins: [],
+      samples: paths.map((file) => ({ name: path.basename(file), source: "custom", category: "kick", path: file })),
+    });
+
+    const ctx = { host: createDemoLiveHost(storageDir), snapshots: new SnapshotStore(storageDir), storageDir, scope: "readonly" as const };
+    assert.ok(listMcpTools("readonly", true).some((tool) => tool.name === "audition_samples"));
+    const search = await executeMcpTool("search_samples", { auditionable_only: true, limit: 2 }, ctx) as {
+      matches: Array<{ path: string; previewFormat: string }>;
+    };
+    assert.deepEqual(search.matches.map((sample) => [sample.path, sample.previewFormat]), [[paths[0], "wav"], [paths[2], "aiff"]]);
+    const result = await executeMcpTool("audition_samples", { sample_paths: paths }, { ...ctx, inlineAudioForAgent: true }) as {
+      audioDelivered: boolean;
+      comparisonBasis: string;
+      candidates: Array<{ label: string; status: string; startSec?: number; endSec?: number; dsp?: { rmsDbfs: number } }>;
+      __audioAttachment: { dataBase64: string; durationSec: number };
+    };
+    assert.equal(result.audioDelivered, true);
+    assert.equal(result.comparisonBasis, "audio");
+    assert.deepEqual(result.candidates.map(({ label, status, startSec, endSec }) => [label, status, startSec, endSec]), [
+      ["A", "ready", 0, 0.2],
+      ["B", "unavailable", undefined, undefined],
+      ["C", "ready", 0.55, 0.75],
+    ]);
+    assert.ok(result.candidates[0].dsp!.rmsDbfs > result.candidates[2].dsp!.rmsDbfs);
+    const wav = Buffer.from(result.__audioAttachment.dataBase64, "base64");
+    const { channels, dataStart, sampleCount } = parseWavHeader(wav);
+    assert.equal(channels, 2);
+    assert.equal(sampleCount, 18000);
+    assert.ok(wav.subarray(dataStart + 4800 * 4, dataStart + 13200 * 4).every((byte) => byte === 0));
+
+    const dspResult = await executeMcpTool("audition_samples", { sample_paths: [paths[0], paths[2]] }, ctx) as typeof result;
+    assert.equal(dspResult.audioDelivered, false);
+    assert.equal(dspResult.comparisonBasis, "dsp");
+    assert.equal(dspResult.__audioAttachment, undefined);
+    await assert.rejects(executeMcpTool("audition_samples", { sample_paths: [paths[0], paths[0]] }, ctx), /distinct sample_paths/);
+  } finally {
+    fs.rmSync(storageDir, { recursive: true, force: true });
+  }
+});
 
 test("sample audition keeps A/B/C labels across unavailable entries and delivers a single WAV", async () => {
   const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-sample-audition-"));
@@ -390,5 +467,195 @@ test("DrumRack.insertChain sets receivingNote per pad and MCP sample/kit/plugin 
     assert.equal(delTrack.name, "FX Risers");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Factory Packs indexer scans Pack instruments, FX, sampled/synth Drum Kits, and search_pack_presets / load_drum_kit work", async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-packs-home-"));
+  const tmpStorage = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-packs-store-"));
+  try {
+    const pianoDir = path.join(tmpHome, "Music", "Ableton", "Factory Packs", "Grand Piano", "Sounds", "Grand Piano Solo");
+    const drumPackRoot = path.join(tmpHome, "Music", "Ableton", "Factory Packs", "Drum Essentials");
+    const drumDir = path.join(drumPackRoot, "Drums", "Acoustic");
+    const drumSamplesDir = path.join(drumPackRoot, "Samples", "Drums");
+    const reverbDir = path.join(tmpHome, "Music", "Ableton", "Factory Packs", "Convolution Reverb", "Audio Effects");
+
+    fs.mkdirSync(pianoDir, { recursive: true });
+    fs.mkdirSync(drumDir, { recursive: true });
+    fs.mkdirSync(drumSamplesDir, { recursive: true });
+    fs.mkdirSync(reverbDir, { recursive: true });
+
+    const kickFile = path.join(drumSamplesDir, "Kick_Acoustic.aif");
+    fs.writeFileSync(kickFile, Buffer.from("FORMfake"));
+    fs.writeFileSync(path.join(pianoDir, "Grand Piano Equal Mellow Solo.adg"), zlib.gzipSync("<Ableton/>"));
+    fs.writeFileSync(path.join(reverbDir, "Hall Small Room.adv"), zlib.gzipSync("<Ableton/>"));
+
+    // Pack Drum Kit with Pack-relative sample path AND a path-traversal entry that must be rejected
+    const packKitXml = [
+      "<Ableton>",
+      '<DrumBranchPreset><ReceivingNote Value="92" /><RelativePath Value="Samples/Drums/Kick_Acoustic.aif" /></DrumBranchPreset>',
+      '<DrumBranchPreset><ReceivingNote Value="90" /><RelativePath Value="../../etc/passwd.wav" /></DrumBranchPreset>',
+      "</Ableton>",
+    ].join("");
+    fs.writeFileSync(path.join(drumDir, "Arizona Kit.adg"), zlib.gzipSync(packKitXml));
+    // Synthesized Pack Drum Kit (no WAV samples)
+    fs.writeFileSync(path.join(drumDir, "OP 808 Kit.adg"), zlib.gzipSync("<Ableton><DrumBranchPreset/></Ableton>"));
+
+    const scanned = scanLocalLibrary({ homeDir: tmpHome });
+    saveLibraryIndex(tmpStorage, scanned);
+    const loaded = loadLibraryIndex(tmpStorage);
+
+    // Presets indexed across all packs
+    const pianoMatches = searchPresets(loaded, "mellow piano", { kind: "instrument" });
+    assert.equal(pianoMatches[0]?.name, "Grand Piano Equal Mellow Solo");
+    assert.equal(pianoMatches[0]?.pack, "Grand Piano");
+
+    const fxMatches = searchPresets(loaded, "hall", { kind: "audio_effect", pack: "Convolution Reverb" });
+    assert.equal(fxMatches[0]?.name, "Hall Small Room");
+    assert.equal(fxMatches[0]?.pack, "Convolution Reverb");
+
+    // Both sampled and synthesized Pack Drum Kits are indexed, with Pack-relative pad resolved and traversal blocked
+    const arizona = loaded.kits.find((k) => k.name === "Arizona Kit" && k.source === "factory_packs");
+    assert.ok(arizona);
+    assert.equal(arizona.pack, "Drum Essentials");
+    assert.equal(arizona.pads.length, 1);
+    assert.equal(arizona.pads[0]?.note, 36);
+    assert.equal(arizona.pads[0]?.samplePath, fs.realpathSync(kickFile));
+
+    const synthKit = loaded.kits.find((k) => k.name === "OP 808 Kit" && k.source === "factory_packs");
+    assert.ok(synthKit);
+    assert.equal(synthKit.pads.length, 0);
+
+    // MCP search_pack_presets & load_drum_kit (OSC load for Pack kit)
+    const host = createDemoLiveHost(tmpStorage);
+    const snapshots = new SnapshotStore(tmpStorage);
+    const oscCalls: Array<{ trackIdx: number; query: string; category: string }> = [];
+    const mockOsc = {
+      isEnabled: () => true,
+      loadBrowserItem: async (trackIdx: number, query: string, category: string) => {
+        oscCalls.push({ trackIdx, query, category });
+        return { ok: true, loadedName: `${query}.adg` };
+      },
+    } as unknown as AbletonOscSidecar;
+
+    const ctx = { host, snapshots, osc: mockOsc, scope: "admin" as const, storageDir: tmpStorage };
+    const packSearch = (await executeMcpTool("search_pack_presets", { query: "piano", pack: "Grand" }, ctx)) as {
+      totalPresets: number;
+      packs: string[];
+      presets: Array<{ name: string; pack: string; kind: string }>;
+    };
+    assert.ok(packSearch.totalPresets >= 4);
+    assert.ok(packSearch.packs.includes("Grand Piano"));
+    assert.equal(packSearch.presets[0]?.name, "Grand Piano Equal Mellow Solo");
+
+    const drumTrack = await host.song.createMidiTrack();
+    drumTrack.name = "Pack Drums";
+    const loadedKit = (await executeMcpTool("load_drum_kit", { track_id: "Pack Drums", kit_name: "OP 808 Kit" }, ctx)) as {
+      kitName: string;
+      pack: string;
+      loadedVia: string;
+    };
+    assert.equal(loadedKit.kitName, "OP 808 Kit");
+    assert.equal(loadedKit.pack, "Drum Essentials");
+    assert.equal(loadedKit.loadedVia, "CadenceOSC");
+    assert.equal(oscCalls[0]?.category, "packs");
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+    fs.rmSync(tmpStorage, { recursive: true, force: true });
+  }
+});
+
+test("Recursive 3rd-party plugin scanning, role inference, live browser inventory merge, and rescan_library work for new users", async () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-plugins-home-"));
+  const tmpStorage = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-plugins-store-"));
+  try {
+    // Nested vendor folder under user VST3 + User Library Audio Effect preset
+    const fabDir = path.join(tmpHome, "Library", "Audio", "Plug-Ins", "VST3", "FabFilter", "Pro-Q 3.vst3", "Contents");
+    const userFxDir = path.join(tmpHome, "Music", "Ableton", "User Library", "Presets", "Audio Effects", "Vocal");
+    fs.mkdirSync(fabDir, { recursive: true });
+    fs.mkdirSync(userFxDir, { recursive: true });
+    fs.writeFileSync(path.join(userFxDir, "Warm Tape Bus.adg"), zlib.gzipSync("<Ableton/>"));
+
+    assert.equal(inferPluginRole("Pro-Q 3", "FabFilter"), "audio_effect");
+    assert.equal(inferPluginRole("Serum", "Xfer"), "instrument");
+    assert.equal(inferPluginRole("Scaler 2", "Plugin Boutique"), "midi_effect");
+
+    // Empty index is detected as stale for brand-new installs
+    assert.equal(
+      isLibraryIndexStale({ version: 1, scannedAt: "", coreLibraryDir: null, kits: [], presets: [], samples: [], plugins: [] }),
+      true,
+    );
+
+    const diskScanned = scanLocalLibrary({ homeDir: tmpHome });
+    if (process.platform === "darwin") {
+      const proQ = diskScanned.plugins.find((p) => p.name === "Pro-Q 3");
+      assert.ok(proQ, "Should find nested vendor VST3 plugin");
+      assert.equal(proQ.vendor, "FabFilter");
+      assert.equal(proQ.role, "audio_effect");
+    }
+    assert.ok(
+      (diskScanned.presets ?? []).some((p) => p.name === "Warm Tape Bus" && p.kind === "audio_effect" && p.source === "user_library"),
+    );
+
+    // Live Browser inventory merge populates plugins, audio effects, instruments, and drum kits even with zero disk access
+    const emptyBase: LibraryIndex = {
+      version: 1,
+      scannedAt: "",
+      coreLibraryDir: null,
+      kits: [],
+      presets: [],
+      samples: [],
+      plugins: [],
+    };
+    const merged = mergeBrowserInventoryIntoIndex(emptyBase, {
+      plugins: [
+        { name: "ValhallaVintageVerb", folder: "VST3/Valhalla DSP" },
+        { name: "Serum", folder: "AU/Xfer Records" },
+      ],
+      audio_effects: [{ name: "Hybrid Reverb", folder: "Reverb & Resonance" }],
+      drums: [{ name: "909 Core Kit.adg", folder: "Drum Essentials" }],
+    });
+    assert.equal(merged.syncedFromLiveBrowser, true);
+    assert.equal(merged.plugins.length, 2);
+    assert.equal(searchPlugins(merged, "", undefined, 10, "audio_effect")[0]?.name, "ValhallaVintageVerb");
+    assert.equal(searchPlugins(merged, "", undefined, 10, "instrument")[0]?.name, "Serum");
+    assert.ok((merged.presets ?? []).some((p) => p.name === "Hybrid Reverb" && p.kind === "audio_effect"));
+    assert.ok(merged.kits.some((k) => k.name === "909 Core Kit"));
+
+    // rescanLibrary + rescan_library MCP tool + list_installed_plugins role filter
+    const mockOsc = {
+      isEnabled: () => true,
+      getBrowserInventory: async (cat: string) => {
+        if (cat === "plugins") return [{ name: "ValhallaVintageVerb", folder: "VST3/Valhalla DSP" }];
+        if (cat === "audio_effects") return [{ name: "Echo", folder: "Delay & Loop" }];
+        return [];
+      },
+      listBrowserItems: async () => ["ValhallaVintageVerb"],
+    } as unknown as AbletonOscSidecar;
+
+    const rescanned = await rescanLibrary({ storageDir: tmpStorage, homeDir: tmpHome, osc: mockOsc });
+    assert.equal(rescanned.usedLiveBrowser, true);
+    assert.ok(rescanned.index.plugins.some((p) => p.name === "ValhallaVintageVerb"));
+
+    const host = createDemoLiveHost(tmpStorage);
+    const snapshots = new SnapshotStore(tmpStorage);
+    const ctx = { host, snapshots, osc: mockOsc, scope: "admin" as const, storageDir: tmpStorage };
+
+    const rescanMcp = (await executeMcpTool("rescan_library", {}, ctx)) as {
+      usedLiveBrowser: boolean;
+      plugins: number;
+      audioEffects: number;
+    };
+    assert.equal(rescanMcp.usedLiveBrowser, true);
+    assert.ok(rescanMcp.plugins >= 1);
+    assert.ok(rescanMcp.audioEffects >= 1);
+
+    const fxPlugins = (await executeMcpTool("list_installed_plugins", { role: "audio_effect" }, ctx)) as {
+      indexedPlugins: Array<{ name: string; role?: string }>;
+    };
+    assert.ok(fxPlugins.indexedPlugins.some((p) => p.name === "ValhallaVintageVerb"));
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+    fs.rmSync(tmpStorage, { recursive: true, force: true });
   }
 });

@@ -113,15 +113,50 @@ class CadenceOSC(ControlSurface):
             self.log_message("[CadenceOSC] Error: %s" % str(exc))
         self.schedule_message(1, self._poll_udp)
 
+    def _inventory_root(self, category):
+        browser = self.application().browser
+        cat = (category or "plugins").strip().lower()
+        mapping = {
+            "plugins": browser.plugins,
+            "drums": browser.drums,
+            "instruments": browser.instruments,
+            "audio_effects": browser.audio_effects,
+            "midi_effects": browser.midi_effects,
+            "samples": browser.samples,
+            "user_library": browser.user_library,
+            "packs": browser.packs,
+        }
+        return mapping.get(cat, browser.plugins)
+
+    def _collect_inventory(self, item, results, limit, depth=0, max_depth=5, parent_path="", state=None, max_nodes=8000, skip_audio=True):
+        if state is None:
+            state = {"visited": 0}
+        if len(results) >= limit or depth > max_depth or item is None or state["visited"] >= max_nodes:
+            return
+        state["visited"] += 1
+        name = (getattr(item, "name", "") or "").strip()
+        if getattr(item, "is_loadable", False) and name:
+            lower = name.lower()
+            if not (skip_audio and lower.endswith((".wav", ".aif", ".aiff", ".mp3", ".flac", ".ogg"))):
+                entry = "%s|%s" % (name[:80].replace("|", " "), parent_path[:80].replace("|", " "))
+                results.append(entry)
+                if len(results) >= limit:
+                    return
+        next_path = (parent_path + "/" + name) if (parent_path and name) else (name or parent_path)
+        for child in getattr(item, "children", []):
+            self._collect_inventory(child, results, limit, depth + 1, max_depth, next_path, state, max_nodes, skip_audio)
+            if len(results) >= limit or state["visited"] >= max_nodes:
+                return
+
     def _browser_roots(self, category):
         browser = self.application().browser
         cat = (category or "all").strip().lower()
         mapping = {
             "plugins": [browser.plugins],
-            "drums": [browser.drums],
-            "instruments": [browser.instruments],
-            "audio_effects": [browser.audio_effects],
-            "midi_effects": [browser.midi_effects],
+            "drums": [browser.drums, browser.packs],
+            "instruments": [browser.instruments, browser.packs],
+            "audio_effects": [browser.audio_effects, browser.packs],
+            "midi_effects": [browser.midi_effects, browser.packs],
             "samples": [browser.samples],
             "user_library": [browser.user_library],
             "packs": [browser.packs],
@@ -129,14 +164,14 @@ class CadenceOSC(ControlSurface):
         if cat in mapping:
             return mapping[cat]
         return [
-            browser.drums,
             browser.instruments,
+            browser.packs,
+            browser.drums,
             browser.plugins,
             browser.audio_effects,
             browser.midi_effects,
-            browser.samples,
             browser.user_library,
-            browser.packs,
+            browser.samples,
         ]
 
     def _tokenize(self, text):
@@ -169,7 +204,7 @@ class CadenceOSC(ControlSurface):
                 score += 8
         return score
 
-    def _search_browser_scored(self, roots, needle, category, max_depth=6, max_nodes=6000, exact=False):
+    def _search_browser_scored(self, roots, needle, category, max_depth=8, max_nodes=18000, exact=False):
         tokens = self._tokenize(needle)
         exact_name = re.sub(r"\.(adg|adv|aupreset|vstpreset)$", "", needle)
         best_item = None
@@ -206,9 +241,12 @@ class CadenceOSC(ControlSurface):
                 break
         return best_item
 
-    def _collect_browser(self, item, needle, results, limit, depth=0, max_depth=5, parent_path=""):
-        if len(results) >= limit or depth > max_depth or item is None:
+    def _collect_browser(self, item, needle, results, limit, depth=0, max_depth=8, parent_path="", state=None, max_nodes=18000):
+        if state is None:
+            state = {"visited": 0}
+        if len(results) >= limit or depth > max_depth or item is None or state["visited"] >= max_nodes:
             return
+        state["visited"] += 1
         name = getattr(item, "name", "") or ""
         name_lower = name.lower()
         tokens = self._tokenize(needle)
@@ -220,8 +258,8 @@ class CadenceOSC(ControlSurface):
                     return
         next_path = (parent_path + " " + name_lower).strip() if name_lower else parent_path
         for child in getattr(item, "children", []):
-            self._collect_browser(child, needle, results, limit, depth + 1, max_depth, next_path)
-            if len(results) >= limit:
+            self._collect_browser(child, needle, results, limit, depth + 1, max_depth, next_path, state, max_nodes)
+            if len(results) >= limit or state["visited"] >= max_nodes:
                 return
 
     def _write_arrangement_envelope_via_session_bridge(self, track, clip, param, pts):
@@ -339,6 +377,51 @@ class CadenceOSC(ControlSurface):
                 return p
         return None
 
+    def _resolve_mixer_param(self, track, dev_ref, param_ref):
+        mixer = getattr(track, "mixer_device", None)
+        if mixer is None:
+            return None
+        d_needle = str(dev_ref or "").strip().lower()
+        p_needle = str(param_ref or "").strip().lower()
+        if not p_needle:
+            return None
+        if p_needle in ("volume", "vol", "gain", "level"):
+            return getattr(mixer, "volume", None)
+        if p_needle in ("pan", "panning"):
+            return getattr(mixer, "panning", None)
+        sends = list(getattr(mixer, "sends", []) or [])
+        m_letter = re.match(r"^send[\s_-]*([a-l])$", p_needle)
+        if m_letter:
+            idx = ord(m_letter.group(1)) - ord("a")
+            return sends[idx] if 0 <= idx < len(sends) else None
+        m_num = re.match(r"^send[\s_-]*(\d+)$", p_needle)
+        if m_num:
+            idx = int(m_num.group(1))
+            return sends[idx] if 0 <= idx < len(sends) else None
+        if d_needle in ("sends", "send"):
+            if len(p_needle) == 1 and "a" <= p_needle <= "l":
+                idx = ord(p_needle) - ord("a")
+                return sends[idx] if 0 <= idx < len(sends) else None
+            if p_needle.isdigit():
+                idx = int(p_needle)
+                return sends[idx] if 0 <= idx < len(sends) else None
+        for s in sends:
+            sname = (getattr(s, "name", "") or "").lower()
+            if sname == p_needle or p_needle in sname:
+                return s
+        return None
+
+    def _resolve_track_automation_param(self, track, dev_ref, param_ref):
+        d_needle = str(dev_ref or "").strip().lower()
+        if d_needle in ("mixer", "mixer_device", "track", "track_mixer", "sends", "send"):
+            return self._resolve_mixer_param(track, dev_ref, param_ref)
+        device = self._resolve_device(track, dev_ref)
+        if device is not None:
+            param = self._resolve_param(device, param_ref)
+            if param is not None:
+                return param
+        return self._resolve_mixer_param(track, dev_ref, param_ref)
+
     def _write_clip_envelope(self, clip, param, pts):
         if hasattr(clip, "clear_envelope"):
             try:
@@ -413,7 +496,42 @@ class CadenceOSC(ControlSurface):
         elif addr == "/live/song/get/current_song_time":
             self._reply("/live/song/get/current_song_time", [float(song.current_song_time)])
         elif addr == "/live/song/set/current_song_time" and len(args) >= 1:
-            song.current_song_time = max(0.0, float(args[0]))
+            t = max(0.0, float(args[0]))
+            try:
+                song.back_to_arranger = 0
+            except Exception:
+                pass
+            try:
+                song.start_time = t
+            except Exception:
+                pass
+            song.current_song_time = t
+        elif addr == "/live/song/set/back_to_arranger":
+            try:
+                song.back_to_arranger = 0
+            except Exception:
+                pass
+        elif addr == "/cadence/transport/play_range" and len(args) >= 2:
+            start_b = max(0.0, float(args[0]))
+            len_b = max(0.25, float(args[1]))
+            use_loop = bool(args[2]) if len(args) >= 3 else True
+            try:
+                song.stop_playing()
+            except Exception:
+                pass
+            try:
+                song.back_to_arranger = 0
+            except Exception:
+                pass
+            song.loop_start = start_b
+            song.loop_length = len_b
+            song.loop = use_loop
+            try:
+                song.start_time = start_b
+            except Exception:
+                pass
+            song.current_song_time = start_b
+            song.continue_playing()
         elif addr == "/live/song/get/loop":
             self._reply("/live/song/get/loop", [1 if song.loop else 0])
         elif addr == "/live/song/set/loop" and len(args) >= 1:
@@ -436,7 +554,8 @@ class CadenceOSC(ControlSurface):
                 song.scenes[si].fire()
         elif addr == "/cadence/clip/set_automation" and len(args) >= 6:
             try:
-                ti, ci, di, pi = int(args[0]), int(args[1]), int(args[2]), int(args[3])
+                ti, ci = int(args[0]), int(args[1])
+                dev_ref, param_ref = args[2], args[3]
                 pts = args[4:]
                 if ti < 0 or ti >= len(song.tracks):
                     self._reply("/cadence/clip/set_automation", [0, 0, "Track index out of range"])
@@ -446,14 +565,10 @@ class CadenceOSC(ControlSurface):
                     self._reply("/cadence/clip/set_automation", [0, 0, "Session clip slot is empty"])
                     return
                 clip = track.clip_slots[ci].clip
-                if di < 0 or di >= len(track.devices):
-                    self._reply("/cadence/clip/set_automation", [0, 0, "Device index out of range"])
+                param = self._resolve_track_automation_param(track, dev_ref, param_ref)
+                if param is None:
+                    self._reply("/cadence/clip/set_automation", [0, 0, "Device or parameter not found on track"])
                     return
-                dev = track.devices[di]
-                if pi < 0 or pi >= len(dev.parameters):
-                    self._reply("/cadence/clip/set_automation", [0, 0, "Parameter index out of range"])
-                    return
-                param = dev.parameters[pi]
                 written = self._write_clip_envelope(clip, param, pts)
                 self._reply("/cadence/clip/set_automation", [1, written, ""])
             except Exception as exc:
@@ -472,8 +587,7 @@ class CadenceOSC(ControlSurface):
                     self._reply("/cadence/arrangement/set_automation", [0, 0, "Arrangement clip index out of range"])
                     return
                 clip = arr_clips[ci]
-                device = self._resolve_device(track, dev_ref)
-                param = self._resolve_param(device, param_ref) if device is not None else None
+                param = self._resolve_track_automation_param(track, dev_ref, param_ref)
                 if param is None:
                     self._reply("/cadence/arrangement/set_automation", [0, 0, "Device or parameter not found on track"])
                     return
@@ -529,3 +643,10 @@ class CadenceOSC(ControlSurface):
                 if len(results) >= limit:
                     break
             self._reply("/cadence/browser/list", results)
+        elif addr == "/cadence/browser/inventory":
+            category = str(args[0]).strip().lower() if len(args) >= 1 else "plugins"
+            limit = max(1, min(200, int(args[1]) if len(args) >= 2 else 150))
+            root = self._inventory_root(category)
+            entries = []
+            self._collect_inventory(root, entries, limit, skip_audio=(category != "samples"))
+            self._reply("/cadence/browser/inventory", [category] + entries)

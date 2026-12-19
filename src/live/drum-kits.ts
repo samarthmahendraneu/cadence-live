@@ -89,7 +89,9 @@ export function parseDrumKitAdg(kitPath: string, coreLibDir: string): KitPad[] {
 
   for (const block of xml.split("<DrumBranchPreset").slice(1)) {
     const noteMatch = block.match(/<ReceivingNote Value="(\d+)"/);
-    const pathMatch = block.match(/Core Library\/(Samples\/[^"]*\.(?:wav|aif|aiff|flac))"/i);
+    const pathMatch =
+      block.match(/Core Library\/(Samples\/[^"]*\.(?:wav|aif|aiff|flac))"/i) ??
+      block.match(/<RelativePath\s+Value="([^"]+\.(?:wav|aif|aiff|flac))"/i);
     if (!noteMatch || !pathMatch) continue;
 
     const note = 128 - parseInt(noteMatch[1]!, 10);

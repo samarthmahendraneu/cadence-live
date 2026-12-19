@@ -36,8 +36,14 @@ test("SkillRegistry installs custom Markdown skills safely and injects matching 
 
   const selected = reg.select({ role: "drums", prompt: "amapiano log drum groove" });
   assert.match(selected, /Core Music Production Knowledge/);
+  assert.match(selected, /Audio Art Direction/);
   assert.match(selected, /Afrobeats Skill/);
   assert.match(selected, /Drum Programming Reference/);
+
+  // Audio Art Direction is always loaded by default even with no matching genre keywords
+  const baseline = reg.select({ role: "unknown", prompt: "hello" });
+  assert.match(baseline, /Core Music Production Knowledge/);
+  assert.match(baseline, /Audio Art Direction/);
 
   fs.rmSync(tmp, { recursive: true, force: true });
 });

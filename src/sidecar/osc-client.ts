@@ -231,14 +231,26 @@ export class AbletonOscSidecar {
     await this.send("/live/song/set/current_song_time", [{ type: "f", value: Math.max(0, beat) }]);
   }
 
+  async backToArranger(): Promise<void> {
+    await this.send("/live/song/set/back_to_arranger");
+  }
+
+  async playRange(startBeat: number, lengthBeats: number, loopEnabled = true): Promise<void> {
+    await this.send("/cadence/transport/play_range", [
+      { type: "f", value: Math.max(0, startBeat) },
+      { type: "f", value: Math.max(0.25, lengthBeats) },
+      loopEnabled ? 1 : 0,
+    ]);
+  }
+
   async setLoop(enabled: boolean, startBeat?: number, lengthBeats?: number): Promise<void> {
-    await this.send("/live/song/set/loop", [enabled ? 1 : 0]);
     if (startBeat !== undefined) {
       await this.send("/live/song/set/loop_start", [{ type: "f", value: Math.max(0, startBeat) }]);
     }
     if (lengthBeats !== undefined) {
       await this.send("/live/song/set/loop_length", [{ type: "f", value: Math.max(0.25, lengthBeats) }]);
     }
+    await this.send("/live/song/set/loop", [enabled ? 1 : 0]);
   }
 
   async getTransportState(timeoutMs = 1200): Promise<OscTransportState> {
@@ -271,16 +283,16 @@ export class AbletonOscSidecar {
   async writeClipAutomation(
     trackIndex: number,
     clipIndex: number,
-    deviceIndex: number,
-    paramIndex: number,
+    deviceRef: number | string,
+    paramRef: number | string,
     points: Array<{ time: number; value: number }>,
     timeoutMs = 1500,
   ): Promise<{ ok: boolean; writtenPoints: number; error?: string }> {
     const flatArgs: OscInputArg[] = [
       Math.max(0, Math.round(trackIndex)),
       Math.max(0, Math.round(clipIndex)),
-      Math.max(0, Math.round(deviceIndex)),
-      Math.max(0, Math.round(paramIndex)),
+      typeof deviceRef === "number" ? Math.max(0, Math.round(deviceRef)) : String(deviceRef),
+      typeof paramRef === "number" ? Math.max(0, Math.round(paramRef)) : String(paramRef),
     ];
     for (const pt of points.slice(0, 64)) {
       flatArgs.push({ type: "f", value: Math.max(0, pt.time) });
@@ -336,7 +348,7 @@ export class AbletonOscSidecar {
     trackIndex: number,
     query: string,
     category = "all",
-    timeoutMs = 2500,
+    timeoutMs = 6000,
     exact?: { trackName: string },
   ): Promise<{ ok: boolean; loadedName: string }> {
     const targetIdx = trackIndex === -1 ? -1 : Math.max(0, Math.round(trackIndex));
@@ -357,7 +369,7 @@ export class AbletonOscSidecar {
     category = "plugins",
     query = "",
     limit = 30,
-    timeoutMs = 2500,
+    timeoutMs = 4500,
   ): Promise<string[]> {
     const reply = await this.request(
       "/cadence/browser/list",
@@ -366,6 +378,29 @@ export class AbletonOscSidecar {
       timeoutMs,
     );
     return reply.map((v) => String(v));
+  }
+
+  async getBrowserInventory(
+    category = "plugins",
+    limit = 150,
+    timeoutMs = 4500,
+  ): Promise<Array<{ name: string; folder: string }>> {
+    const safeLimit = Math.max(1, Math.min(200, Math.round(limit)));
+    const reply = await this.request(
+      "/cadence/browser/inventory",
+      [category, safeLimit],
+      "/cadence/browser/inventory",
+      timeoutMs,
+    );
+    const entries = reply.slice(1).map((v) => String(v));
+    const out: Array<{ name: string; folder: string }> = [];
+    for (const raw of entries) {
+      const sep = raw.indexOf("|");
+      const name = (sep >= 0 ? raw.slice(0, sep) : raw).trim();
+      const folder = (sep >= 0 ? raw.slice(sep + 1) : "").trim();
+      if (name) out.push({ name, folder });
+    }
+    return out;
   }
 
   showStatusMessage(message: string): void {

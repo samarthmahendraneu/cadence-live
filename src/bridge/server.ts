@@ -15,6 +15,11 @@ import {
   validateLocalHostHeader,
   validateOriginHeader,
 } from "../core/security.js";
+import {
+  isLibraryIndexStale,
+  loadLibraryIndex,
+  rescanLibrary,
+} from "../core/library/indexer.js";
 import { SkillRegistry } from "../core/skills/registry.js";
 import type { SnapshotStore } from "../core/snapshots/store.js";
 import { CADENCE_VERSION } from "../core/version.js";
@@ -122,7 +127,28 @@ export class CadenceBridgeServer {
     this.server = server;
     this.boundHost = this.config.bridgeHost;
     this.boundPort = addr.port;
+    void this.maybeAutoIndexLibrary();
     return { url: this.getUrl()!, port: addr.port };
+  }
+
+  private async maybeAutoIndexLibrary(): Promise<void> {
+    try {
+      const existing = loadLibraryIndex(this.storageDir, this.config.extraSampleDirs);
+      if (!isLibraryIndexStale(existing)) return;
+      // Wait briefly for Ableton Live + CadenceOSC to finish startup before live browser sync
+      await new Promise((r) => setTimeout(r, 2000));
+      if (!this.isRunning()) return;
+      const { index, usedLiveBrowser } = await rescanLibrary({
+        storageDir: this.storageDir,
+        extraSampleDirs: this.config.extraSampleDirs,
+        osc: this.osc,
+      });
+      console.log(
+        `[Cadence] Auto-indexed library (${usedLiveBrowser ? "disk+live-browser" : "disk"}): ${index.plugins.length} plugins, ${index.presets?.length ?? 0} presets/effects, ${index.kits.length} drum kits.`,
+      );
+    } catch {
+      // Non-fatal background auto-index
+    }
   }
 
   async stop(): Promise<void> {
@@ -326,6 +352,36 @@ export class CadenceBridgeServer {
       } else {
         this.sendJson(res, req, 200, { ok: true, aborted: false, sessionId });
       }
+      return;
+    }
+
+    // 5d. Mid-step steering ("guide") endpoint for an in-flight streaming chat turn
+    const guideMatch = method === "POST" ? url.pathname.match(/^\/api\/v1\/chat\/([^/]+)\/guide$/) : null;
+    if (guideMatch) {
+      const sessionId = decodeURIComponent(guideMatch[1]!);
+      const bodyObj = (parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)
+        ? parsedBody
+        : {}) as Record<string, unknown>;
+      const rawMsg = bodyObj.message ?? bodyObj.guidance ?? bodyObj.prompt;
+      const message = typeof rawMsg === "string" ? rawMsg.trim() : "";
+      if (!message) {
+        this.sendJson(res, req, 400, { ok: false, queued: false, error: "message is required" });
+        return;
+      }
+      if (message.length > 4000) {
+        this.sendJson(res, req, 400, { ok: false, queued: false, error: "message must be 4000 characters or fewer" });
+        return;
+      }
+      if (!this.activeStreams.has(sessionId)) {
+        this.sendJson(res, req, 409, {
+          ok: false,
+          queued: false,
+          error: "No active run to steer for this session",
+        });
+        return;
+      }
+      const pendingCount = this.getOrCreateAgent(sessionId).enqueueGuidance(message);
+      this.sendJson(res, req, 200, { ok: true, queued: true, pendingCount, sessionId, message });
       return;
     }
 
