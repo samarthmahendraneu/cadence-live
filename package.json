@@ -47,7 +47,7 @@
     "@ableton-extensions/cli": "file:vendor/ableton-extensions-cli-1.0.0-beta.0.tgz",
     "@types/node": "^22.0.0",
     "esbuild": "0.28.0",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3"
   }
 }
