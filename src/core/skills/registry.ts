@@ -4,6 +4,7 @@ import type { TrackRole } from "../music/theory.js";
 import { assertPathInside, writeFileAtomic } from "../security.js";
 
 import skillCore from "../../skills/_core.md";
+import skillAudioArtDirection from "../../skills/_audio-art-direction.md";
 import skillDrums from "../../skills/drums.md";
 import skillHipHop from "../../skills/hiphop.md";
 import skillHouse from "../../skills/house.md";
@@ -147,7 +148,7 @@ export class SkillRegistry {
       }
     }
 
-    const parts = [skillCore];
+    const parts = [skillCore, skillAudioArtDirection];
     for (const skill of all) {
       if (chosen.has(skill.id)) {
         parts.push(skill.content);

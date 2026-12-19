@@ -91,6 +91,17 @@ test("v2 AbletonOscSidecar fails closed when disabled and talks UDP to mock Live
     assert.equal(autoRes.ok, true);
     assert.equal(autoRes.writtenPoints, 2);
 
+    const mixerClipAutoRes = await sidecar.writeClipAutomation(0, 0, "mixer", "send a", [
+      { time: 0, value: 0.1 },
+      { time: 4, value: 0.8 },
+    ]);
+    assert.equal(mixerClipAutoRes.ok, true);
+    assert.ok(
+      received.some(
+        (m) => m.address === "/cadence/clip/set_automation" && m.args[2] === "mixer" && m.args[3] === "send a",
+      ),
+    );
+
     const arrAutoRes = await sidecar.writeArrangementAutomation(1, 0, "Auto Filter", "Frequency", [
       { time: 0, value: 0.2 },
       { time: 4, value: 0.9 },
@@ -111,11 +122,25 @@ test("v2 AbletonOscSidecar fails closed when disabled and talks UDP to mock Live
     assert.deepEqual(received.find((msg) => msg.address === "/cadence/browser/load_exact")?.args, [1, "Drift Pad", "instruments", "Audition track"]);
 
     sidecar.showStatusMessage("Cadence: Writing drums");
+    await sidecar.backToArranger();
+    await sidecar.setLoop(true, 32, 8);
+    await sidecar.playRange(128, 16, true);
     await new Promise((r) => setTimeout(r, 40));
 
     assert.ok(received.some((m) => m.address === "/live/song/start_playing"));
     assert.ok(received.some((m) => m.address === "/live/clip_slot/fire" && m.args[1] === 2));
     assert.ok(received.some((m) => m.address === "/cadence/show_message" && m.args[0] === "Cadence: Writing drums"));
+    assert.ok(received.some((m) => m.address === "/live/song/set/back_to_arranger"));
+    assert.ok(
+      received.some(
+        (m) => m.address === "/cadence/transport/play_range" && m.args[0] === 128 && m.args[1] === 16 && m.args[2] === 1,
+      ),
+    );
+    const loopStartIdx = received.findIndex((m) => m.address === "/live/song/set/loop_start");
+    const loopLenIdx = received.findIndex((m) => m.address === "/live/song/set/loop_length");
+    const loopEnableIdx = received.findIndex((m) => m.address === "/live/song/set/loop");
+    assert.ok(loopStartIdx >= 0 && loopLenIdx >= 0 && loopEnableIdx >= 0);
+    assert.ok(loopStartIdx < loopEnableIdx && loopLenIdx < loopEnableIdx, "loop_start/loop_length must precede set/loop");
   } finally {
     sidecar.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));

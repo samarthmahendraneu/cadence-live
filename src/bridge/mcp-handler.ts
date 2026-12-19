@@ -24,9 +24,12 @@ import { FxChainStore } from "../core/chains/store.js";
 import type { CadenceConfig } from "../core/config.js";
 import {
   loadLibraryIndex,
+  rescanLibrary,
   searchDrumKits,
   searchPlugins,
+  searchPresets,
   searchSamples,
+  type PluginRole,
 } from "../core/library/indexer.js";
 import {
   formatStyleSkillMarkdown,
@@ -109,6 +112,19 @@ export interface McpContext {
   providerOverride?: LLMProvider;
   inlineAudioForAgent?: boolean;
   signal?: AbortSignal;
+  /** Optional progress hook invoked sequentially before and after each sub-action inside batch_actions */
+  onBatchAction?: (ev: {
+    phase: "start" | "end";
+    index: number;
+    total: number;
+    tool: string;
+    args: Record<string, unknown>;
+    readOnly: boolean;
+    ok?: boolean;
+    durationMs?: number;
+    error?: string;
+    summary?: string;
+  }) => void;
   /** Test hook for an Ableton audition without native audio capture. */
   _instrumentCaptureOverride?: Parameters<typeof captureAbletonAudio>[0]["_captureOverride"];
   /** Skip redundant per-tool full-session snapshots when caller already captured a pre-turn snapshot */
@@ -218,6 +234,18 @@ function getAbController(ctx: McpContext): MixABController {
     ctx.abState = { current: "A", stateA: null, stateB: null };
   }
   return ctx.abState;
+}
+
+function resolveRegularTrack(host: LiveHost, trackRef: unknown) {
+  const ref = String(trackRef ?? "").trim();
+  if (!ref) return undefined;
+  const lower = ref.toLowerCase();
+  const tracks = host.song.tracks;
+  return (
+    tracks.find((t) => t.handleId === ref) ??
+    tracks.find((t) => t.name.toLowerCase() === lower) ??
+    tracks.find((t) => t.name.toLowerCase().includes(lower))
+  );
 }
 
 function resolveAnyTrack(host: LiveHost, trackRef: unknown) {
@@ -332,7 +360,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, { host }) => {
-      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       const clip =
         track.arrangementClips.find((c) => c.handleId === String(args.clip_id)) ??
@@ -405,7 +433,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, { host }) => {
-      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(host, args.track_id);
       if (!track || track.kind !== "audio") throw new Error(`AudioTrack "${args.track_id}" not found`);
       const firstClip = track.arrangementClips[0];
       const start = args.start_beat !== undefined ? Number(args.start_beat) : (firstClip?.startTime ?? 0);
@@ -747,7 +775,7 @@ const TOOLS: McpToolSpec[] = [
       if (typeof args.target_wav_path === "string" && args.target_wav_path.trim()) {
         targetAnalysis = analyzeWavFile(path.resolve(args.target_wav_path), host.song.tempo);
       } else if (args.track_id !== undefined) {
-        const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+        const track = resolveRegularTrack(host, args.track_id);
         if (!track || track.kind !== "audio") throw new Error(`AudioTrack "${args.track_id}" not found`);
         const first = track.arrangementClips[0] as LiveAudioClip | undefined;
         if (!first) throw new Error(`AudioTrack "${track.name}" has no clips`);
@@ -791,7 +819,7 @@ const TOOLS: McpToolSpec[] = [
       let startBeat = Number(args.start_beat ?? 0);
       let slotIndex = typeof args.slot_index === "number" ? args.slot_index : undefined;
       let role: TrackRole = (args.role as TrackRole) ?? "melody";
-      const track = args.track_id ? host.song.tracks.find((t) => t.handleId === String(args.track_id)) : undefined;
+      const track = args.track_id ? resolveRegularTrack(host, args.track_id) : undefined;
 
       if (Array.isArray(args.notes)) {
         notes = args.notes as MidiNote[];
@@ -906,7 +934,7 @@ const TOOLS: McpToolSpec[] = [
       properties: { track_id: { type: "string" }, clip_id: { type: "string" } },
     },
     execute: async (args, { host }) => {
-      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       const clip = track.arrangementClips.find((c) => c.handleId === String(args.clip_id));
       if (!clip || clip.kind !== "midi") throw new Error(`MIDI clip "${args.clip_id}" not found`);
@@ -1106,7 +1134,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
-      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(host, args.track_id);
       if (!track || !track.createMidiClip) throw new Error(`MIDI track "${args.track_id}" not found`);
       const rawStart = Number(args.start_beat);
       const rawDur = Number(args.duration_beats);
@@ -1154,7 +1182,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
-      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(host, args.track_id);
       if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
       const { clip: midiClip, slotIndex } = findMidiClip(track, String(args.clip_id));
       const hasReplacement = Array.isArray(args.notes);
@@ -1194,7 +1222,7 @@ const TOOLS: McpToolSpec[] = [
       properties: { track_id: { type: "string" }, clip_id: { type: "string" } },
     },
     execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
-      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       const clip = track.arrangementClips.find((c) => c.handleId === String(args.clip_id));
       if (!clip) throw new Error(`Clip "${args.clip_id}" not found`);
@@ -1220,7 +1248,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
-      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       if (!skipPerToolSnapshot) {
         await captureSessionSnapshot(host, snapshots, "mcp:clear_track_clips", `Before clearing clips on "${track.name}"`);
@@ -1258,7 +1286,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, { host, snapshots, skipPerToolSnapshot }) => {
-      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(host, args.track_id);
       if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
       const slotIdx = Math.round(Number(args.slot_index));
       if (!Array.isArray(args.notes)) throw new Error("notes must be an array");
@@ -1305,7 +1333,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, { host, snapshots }) => {
-      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(host, args.track_id);
       if (!track || track.kind !== "audio" || !track.createAudioClip) {
         throw new Error(`Audio track "${args.track_id}" not found`);
       }
@@ -1357,7 +1385,7 @@ const TOOLS: McpToolSpec[] = [
       properties: { track_id: { type: "string" }, slot_index: { type: "number" } },
     },
     execute: async (args, { host }) => {
-      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       const slotIdx = Math.round(Number(args.slot_index));
       const slot = track.clipSlots[slotIdx];
@@ -1400,7 +1428,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, { host }) => {
-      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(host, args.track_id);
       if (!track) throw new Error(`Track "${args.track_id}" not found`);
       const rawStart = Number(args.start_beat);
       const rawDur = Number(args.duration_beats);
@@ -1441,7 +1469,7 @@ const TOOLS: McpToolSpec[] = [
       }
 
       if (args.track_id) {
-        const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+        const track = resolveRegularTrack(host, args.track_id);
         if (!track || !track.createMidiClip) throw new Error(`MIDI track "${args.track_id}" not found`);
         const maxEnd = decoded.notes.reduce((m, n) => Math.max(m, n.startTime + n.duration), 4);
         const clip = await track.createMidiClip(startBeat, Math.max(1, maxEnd));
@@ -1483,7 +1511,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, { host, snapshots, storageDir }) => {
-      const track = host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(host, args.track_id);
       if (!track || track.kind !== "audio") throw new Error(`AudioTrack "${args.track_id}" not found`);
       const clip = (
         args.clip_id
@@ -1858,13 +1886,17 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "osc_transport",
-    description: "Control Ableton transport via optional CadenceOSC / AbletonOSC UDP sidecar (play, stop, continue, stop_all, set_playhead, set_loop).",
+    description:
+      "Control Ableton transport via optional CadenceOSC / AbletonOSC UDP sidecar (play, continue, stop, stop_all, set_playhead, set_loop, play_range, back_to_arranger).",
     readOnly: false,
     inputSchema: {
       type: "object",
       required: ["action"],
       properties: {
-        action: { type: "string", enum: ["play", "continue", "stop", "stop_all", "set_playhead", "set_loop"] },
+        action: {
+          type: "string",
+          enum: ["play", "continue", "stop", "stop_all", "set_playhead", "set_loop", "play_range", "back_to_arranger"],
+        },
         beat: { type: "number" },
         loop_enabled: { type: "boolean" },
         loop_start: { type: "number" },
@@ -1879,7 +1911,14 @@ const TOOLS: McpToolSpec[] = [
       else if (action === "stop") await osc.stop();
       else if (action === "stop_all") await osc.stopAllClips();
       else if (action === "set_playhead") await osc.setPlayhead(Number(args.beat ?? 0));
-      else if (action === "set_loop") {
+      else if (action === "back_to_arranger") await osc.backToArranger();
+      else if (action === "play_range") {
+        await osc.playRange(
+          Number(args.loop_start ?? args.beat ?? 0),
+          Number(args.loop_length ?? 4),
+          Boolean(args.loop_enabled ?? true),
+        );
+      } else if (action === "set_loop") {
         await osc.setLoop(
           Boolean(args.loop_enabled ?? true),
           args.loop_start !== undefined ? Number(args.loop_start) : undefined,
@@ -1931,7 +1970,8 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "osc_write_automation",
-    description: "Write smooth clip automation envelope ramps (Arrangement MIDI clips via Session-slot bridge or Session View clips) via CadenceOSC sidecar. Accepts track_id or track_index, and device/param names or indices.",
+    description:
+      "Write smooth clip automation envelope ramps (Arrangement MIDI clips via Session-slot bridge or Session View clips) via CadenceOSC sidecar. Regular tracks only (Master/Main and Return tracks do not support clip automation in Ableton Live). Supports device parameters AND Track Mixer parameters via device_name='mixer' with param_name='volume' | 'panning' | 'send a' | 'send b' | 'send 0'.",
     readOnly: false,
     inputSchema: {
       type: "object",
@@ -1943,8 +1983,8 @@ const TOOLS: McpToolSpec[] = [
         clip_index: { type: "number" },
         device_index: { type: "number" },
         param_index: { type: "number" },
-        device_name: { type: "string" },
-        param_name: { type: "string" },
+        device_name: { type: "string", description: "Device name (exact or substring), or 'mixer' for track volume/panning/sends." },
+        param_name: { type: "string", description: "Parameter name, or 'volume', 'panning', 'send a', 'send b', 'send 0' when device_name='mixer'." },
         points: {
           type: "array",
           items: {
@@ -1977,27 +2017,26 @@ const TOOLS: McpToolSpec[] = [
         args.view === "arrangement" ||
         (args.view !== "session" &&
           (typeof args.device_name === "string" || typeof args.param_name === "string"));
+      const devRef: number | string =
+        typeof args.device_name === "string" && args.device_name.trim()
+          ? args.device_name.trim()
+          : Number(args.device_index ?? 0);
+      const paramRef: number | string =
+        typeof args.param_name === "string" && args.param_name.trim()
+          ? args.param_name.trim()
+          : Number(args.param_index ?? 0);
       const res = useArr
-        ? await osc.writeArrangementAutomation(
-            trackIdx,
-            Number(args.clip_index),
-            typeof args.device_name === "string" && args.device_name.trim()
-              ? args.device_name.trim()
-              : Number(args.device_index ?? 0),
-            typeof args.param_name === "string" && args.param_name.trim()
-              ? args.param_name.trim()
-              : Number(args.param_index ?? 0),
-            pts,
-          )
-        : await osc.writeClipAutomation(
-            trackIdx,
-            Number(args.clip_index),
-            Number(args.device_index ?? 0),
-            Number(args.param_index ?? 0),
-            pts,
-          );
+        ? await osc.writeArrangementAutomation(trackIdx, Number(args.clip_index), devRef, paramRef, pts)
+        : await osc.writeClipAutomation(trackIdx, Number(args.clip_index), devRef, paramRef, pts);
       if (!res.ok) {
         throw new Error(res.error || "CadenceOSC could not write clip automation");
+      }
+      if (useArr) {
+        const refreshedTrack = host.song.tracks[trackIdx];
+        const refreshedClip = refreshedTrack?.arrangementClips[Number(args.clip_index)];
+        if (refreshedClip) {
+          return { ...res, clipId: refreshedClip.handleId };
+        }
       }
       return res;
     },
@@ -2057,6 +2096,7 @@ const TOOLS: McpToolSpec[] = [
           slug: k.slug,
           category: k.category,
           source: k.source,
+          ...(k.pack ? { pack: k.pack } : {}),
           padCount: k.pads.length,
           samplePads: k.pads.slice(0, 8).map((p) => `${p.note}:${p.label}`),
         })),
@@ -2078,7 +2118,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, ctx) => {
-      const track = ctx.host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(ctx.host, args.track_id);
       if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
       const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
       const idx = loadLibraryIndex(storageDir);
@@ -2096,7 +2136,7 @@ const TOOLS: McpToolSpec[] = [
       }
       if (args.replace_existing !== false) {
         for (const dev of [...track.devices]) {
-          if (dev.kind === "drum_rack") continue;
+          if (dev.kind === "drum_rack" && match.source !== "factory_packs" && match.pads.length > 0) continue;
           try {
             await track.deleteDevice(dev);
           } catch {
@@ -2105,9 +2145,33 @@ const TOOLS: McpToolSpec[] = [
         }
       }
 
+      const regularIdx = ctx.host.song.tracks.findIndex((t) => t.handleId === track.handleId);
+      if ((match.source === "factory_packs" || match.pads.length === 0) && ctx.osc?.isEnabled() && regularIdx >= 0) {
+        try {
+          const oscRes = await ctx.osc.loadBrowserItem(regularIdx, match.name, "packs", 6000);
+          if (oscRes.ok) {
+            return {
+              kitName: match.name,
+              ...(match.pack ? { pack: match.pack } : {}),
+              loadedVia: "CadenceOSC",
+              loadedName: oscRes.loadedName,
+              padCount: match.pads.length,
+            };
+          }
+        } catch {
+          // Fall back to sample-pad construction below if available
+        }
+      }
+      if (match.pads.length === 0) {
+        throw new Error(
+          `Drum kit "${match.name}" is a synthesized/Pack kit with no standalone WAV pads; enable CadenceOSC in Ableton Live to load it via Live's Browser.`,
+        );
+      }
+
       const log = await buildPadsIntoRack(track, match.pads);
       return {
         kitName: match.name,
+        ...(match.pack ? { pack: match.pack } : {}),
         padCount: match.pads.length,
         results: log,
         padMap: readDrumPadMap(track),
@@ -2257,7 +2321,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, ctx) => {
-      const track = ctx.host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(ctx.host, args.track_id);
       if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
       const samplePath = String(args.sample_path ?? "").trim();
       if (!samplePath) throw new Error("sample_path is required");
@@ -2317,7 +2381,7 @@ const TOOLS: McpToolSpec[] = [
       },
     },
     execute: async (args, ctx) => {
-      const track = ctx.host.song.tracks.find((t) => t.handleId === String(args.track_id));
+      const track = resolveRegularTrack(ctx.host, args.track_id);
       if (!track || track.kind !== "midi") throw new Error(`MIDI track "${args.track_id}" not found`);
       if (!Array.isArray(args.pads) || args.pads.length === 0) {
         throw new Error("pads must be a non-empty array");
@@ -2359,19 +2423,90 @@ const TOOLS: McpToolSpec[] = [
         limit: { type: "integer", minimum: 1, maximum: 30 },
       },
     },
-    execute: async (args, { osc }) => {
+    execute: async (args, ctx) => {
+      const { osc } = ctx;
       if (!osc?.isEnabled()) throw new Error("Browser presets require CadenceOSC connected to Ableton Live.");
       const category = typeof args.category === "string" ? args.category : "instruments";
       const query = typeof args.query === "string" ? args.query.trim() : "";
       const rawLimit = Number(args.limit ?? 12);
       const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(30, Math.round(rawLimit))) : 12;
       const names = await osc.listBrowserItems(category, query, limit);
-      return { category, presets: [...new Set(names.filter(Boolean))] };
+      const merged = new Set<string>(names.filter(Boolean));
+      if (
+        merged.size < limit &&
+        (category === "packs" ||
+          category === "all" ||
+          category === "instruments" ||
+          category === "drums" ||
+          category === "audio_effects" ||
+          category === "midi_effects")
+      ) {
+        const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
+        const idx = loadLibraryIndex(storageDir);
+        const kindFilter =
+          category === "instruments"
+            ? "instrument"
+            : category === "drums"
+              ? "drum_kit"
+              : category === "audio_effects"
+                ? "audio_effect"
+                : category === "midi_effects"
+                  ? "midi_effect"
+                  : "all";
+        for (const p of searchPresets(idx, query, { kind: kindFilter, limit })) {
+          merged.add(p.name);
+          if (merged.size >= limit) break;
+        }
+      }
+      return { category, presets: [...merged].slice(0, limit) };
+    },
+  },
+  {
+    name: "search_pack_presets",
+    description:
+      "Instantly search indexed Ableton Factory Pack presets (.adg/.adv instruments, drum kits, audio/MIDI FX racks) on disk across all installed Packs without waiting for Live Browser walks.",
+    readOnly: true,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Search keywords (e.g. 'grand piano', 'cello', 'string quartet', 'wood', 'brush', 'reverb')." },
+        kind: {
+          type: "string",
+          enum: ["all", "instrument", "drum_kit", "audio_effect", "midi_effect"],
+        },
+        pack: { type: "string", description: "Optional Pack name filter (e.g. 'Grand Piano', 'Spitfire', 'Drum Essentials', 'Lost and Found')." },
+        limit: { type: "integer", minimum: 1, maximum: 60 },
+      },
+    },
+    execute: async (args, ctx) => {
+      const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
+      const idx = loadLibraryIndex(storageDir);
+      const allPresets = Array.isArray(idx.presets) ? idx.presets : [];
+      const query = typeof args.query === "string" ? args.query.trim() : "";
+      const kind = typeof args.kind === "string" ? args.kind : "all";
+      const pack = typeof args.pack === "string" ? args.pack.trim() : undefined;
+      const rawLimit = Number(args.limit ?? 25);
+      const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(60, Math.round(rawLimit))) : 25;
+      const matches = searchPresets(idx, query, { kind, pack, limit });
+      const installedPacks = [...new Set(allPresets.map((p) => p.pack))].sort();
+      return {
+        totalPresets: allPresets.length,
+        packs: installedPacks,
+        presets: matches.map((p) => ({
+          name: p.name,
+          pack: p.pack,
+          kind: p.kind,
+          category: p.category,
+        })),
+        loadHint:
+          "Use load_plugin_or_preset(track_id, query=name, category='packs') for instruments/FX or load_drum_kit(track_id, kit_name=name) for drum kits.",
+      };
     },
   },
   {
     name: "audition_instrument_candidates",
-    description: "Audition 2–3 real instruments, Browser presets, or sampled Drum Rack kits on the same existing MIDI phrase. Also compares octave registers of the same sound. Returns level-matched, labeled A/B/C audio and actual matches. Requires connected CadenceOSC, a native audio tap on macOS or Windows, and stopped Ableton transport. Commit the winner separately.",
+    description: "Audition 2–3 real instruments, Browser presets, or sampled Drum Rack kits on the same existing MIDI phrase. Also compares octave registers of the same sound. Returns level-matched, labeled A/B/C audio and actual matches; temporary tracks are removed. Requires connected CadenceOSC, CadenceAudioTap, and stopped Ableton transport. Commit the winner separately.",
     readOnly: false,
     compactInclude: true,
     inputSchema: {
@@ -2421,24 +2556,40 @@ const TOOLS: McpToolSpec[] = [
   },
   {
     name: "list_installed_plugins",
-    description: "List installed 3rd-party VST3 and Audio Unit (AU) plugins from the local library index (and live CadenceOSC browser if connected).",
+    description:
+      "List installed 3rd-party VST3, Audio Unit (AU), and VST2 plugins from the local library index (and live CadenceOSC browser if connected). Filter by format or role ('instrument', 'audio_effect', 'midi_effect').",
     readOnly: true,
+    compactInclude: true,
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string" },
-        format: { type: "string", enum: ["vst3", "au"] },
+        format: { type: "string", enum: ["vst3", "au", "vst2", "browser"] },
+        role: { type: "string", enum: ["all", "instrument", "audio_effect", "midi_effect", "unknown"] },
         limit: { type: "number" },
       },
     },
     execute: async (args, ctx) => {
       const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
       const idx = loadLibraryIndex(storageDir);
+      const fmt =
+        args.format === "vst3" || args.format === "au" || args.format === "vst2" || args.format === "browser"
+          ? args.format
+          : undefined;
+      const role =
+        args.role === "all" ||
+        args.role === "instrument" ||
+        args.role === "audio_effect" ||
+        args.role === "midi_effect" ||
+        args.role === "unknown"
+          ? (args.role as PluginRole | "all")
+          : undefined;
       const matches = searchPlugins(
         idx,
         typeof args.query === "string" ? args.query : "",
-        args.format === "vst3" || args.format === "au" ? args.format : undefined,
+        fmt,
         Number(args.limit ?? 50),
+        role,
       );
       let browserPlugins: string[] | null = null;
       if (ctx.osc?.isEnabled()) {
@@ -2454,9 +2605,38 @@ const TOOLS: McpToolSpec[] = [
         }
       }
       return {
+        totalPlugins: idx.plugins.length,
         indexedPlugins: matches,
         liveBrowserPlugins: browserPlugins,
-        note: "Loading 3rd-party VST3/AU plugins into Ableton requires CadenceOSC sidecar (`cadence sidecar install && cadence config set --osc-enabled true`).",
+        note: "Load any 3rd-party VST3/AU/VST2 plugin onto a track with load_plugin_or_preset(track_id, query=name, category='plugins'). Requires CadenceOSC enabled.",
+      };
+    },
+  },
+  {
+    name: "rescan_library",
+    description:
+      "Re-index the user's installed 3rd-party VST3/AU/VST2 plugins, Ableton Audio/MIDI Effects, Factory Packs, Drum Kits, and samples (using local disk scan and live CadenceOSC Browser inventory when connected).",
+    readOnly: false,
+    compactInclude: true,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    execute: async (_args, ctx) => {
+      const storageDir = ctx.storageDir ?? path.dirname(ctx.snapshots.snapshotsDir);
+      const { index, usedLiveBrowser } = await rescanLibrary({
+        storageDir,
+        extraSampleDirs: ctx.config?.extraSampleDirs,
+        osc: ctx.osc,
+      });
+      const presets = index.presets ?? [];
+      const packs = [...new Set(presets.filter((p) => p.source === "factory_packs").map((p) => p.pack))].sort();
+      return {
+        scannedAt: index.scannedAt,
+        usedLiveBrowser,
+        plugins: index.plugins.length,
+        presets: presets.length,
+        audioEffects: presets.filter((p) => p.kind === "audio_effect").length,
+        kits: index.kits.length,
+        samples: index.samples.length,
+        packs,
       };
     },
   },
@@ -2492,15 +2672,28 @@ const TOOLS: McpToolSpec[] = [
         if (!ctx.osc?.isEnabled() || (regularIdx < 0 && !isMaster)) {
           throw new Error("Exact preset loading requires CadenceOSC and a regular track or Master.");
         }
-        const res = await ctx.osc.loadBrowserItem(oscTrackIdx, query, category, 2500, { trackName: track.name })
-          .catch((err) => { throw new Error(`Exact Browser loading failed. Update CadenceOSC and check its connection. ${(err as Error).message}`); });
-        if (!res.ok) throw new Error(`Exact Browser preset "${query}" could not be loaded on "${track.name}".`);
-        return { loadedVia: "CadenceOSC", loadedName: res.loadedName, trackName: track.name };
+        try {
+          const res = await ctx.osc.loadBrowserItem(oscTrackIdx, query, category, 6000, { trackName: track.name });
+          if (res.ok) {
+            return { loadedVia: "CadenceOSC", loadedName: res.loadedName, trackName: track.name };
+          }
+        } catch {
+          // Fall back once to non-exact Browser matching (e.g. older CadenceOSC sidecar or slow pack scan)
+        }
+        try {
+          const fallback = await ctx.osc.loadBrowserItem(oscTrackIdx, query, category, 6000);
+          if (fallback.ok) {
+            return { loadedVia: "CadenceOSC", loadedName: fallback.loadedName, trackName: track.name, exactFallback: true };
+          }
+        } catch (err) {
+          throw new Error(`Exact Browser loading failed. Update CadenceOSC and check its connection. ${(err as Error).message}`);
+        }
+        throw new Error(`Exact Browser preset "${query}" could not be loaded on "${track.name}".`);
       }
       let oscConnected = false;
       if (ctx.osc?.isEnabled() && (regularIdx >= 0 || isMaster)) {
         try {
-          const res = await ctx.osc.loadBrowserItem(oscTrackIdx, query, category);
+          const res = await ctx.osc.loadBrowserItem(oscTrackIdx, query, category, 6000);
           oscConnected = true;
           if (res.ok) return { loadedVia: "CadenceOSC", loadedName: res.loadedName, trackName: track.name };
         } catch {
@@ -2649,6 +2842,180 @@ const TOOLS: McpToolSpec[] = [
       const markdown = formatStyleSkillMarkdown({ style, keywords, content, sources });
       const savedPath = getSkillRegistry(ctx).installCustomSkill(slug, markdown);
       return { saved: true, slug, path: savedPath };
+    },
+  },
+  {
+    name: "batch_actions",
+    description:
+      "Execute multiple Cadence tool actions sequentially in a single call (up to 60 actions) to dramatically reduce steps and tokens. Ideal for creating multiple cue points, tracks, MIDI clips, FX chains, mixer edits, device param tweaks, or library searches.",
+    readOnly: false,
+    compactInclude: true,
+    inputSchema: {
+      type: "object",
+      required: ["actions"],
+      properties: {
+        actions: {
+          type: "array",
+          maxItems: 60,
+          items: {
+            type: "object",
+            required: ["tool"],
+            properties: {
+              tool: { type: "string", description: "Name of the Cadence tool to execute." },
+              args: { type: "object", description: "Arguments object for that tool." },
+            },
+          },
+        },
+        stop_on_error: {
+          type: "boolean",
+          description: "If true, stop executing remaining actions on the first failure (default: false).",
+        },
+      },
+    },
+    execute: async (args, ctx) => {
+      if (!Array.isArray(args.actions) || args.actions.length === 0) {
+        throw new Error("actions must be a non-empty array");
+      }
+      if (args.actions.length > 60) {
+        throw new Error("batch_actions supports at most 60 actions per call");
+      }
+      const stopOnError = Boolean(args.stop_on_error);
+      const actions = args.actions as Array<{ tool?: unknown; args?: unknown }>;
+
+      if (!ctx.skipPerToolSnapshot) {
+        const hasMutation = actions.some((a) => {
+          const spec = TOOLS.find((t) => t.name === String(a?.tool ?? ""));
+          return spec && !spec.readOnly;
+        });
+        if (hasMutation) {
+          await captureSessionSnapshot(
+            ctx.host,
+            ctx.snapshots,
+            "mcp:batch_actions",
+            `Before batch_actions (${actions.length} actions)`,
+          );
+        }
+      }
+
+      const childCtx: McpContext = { ...ctx, skipPerToolSnapshot: true, onBatchAction: undefined };
+      const results: Array<{ index: number; tool: string; ok: boolean; result?: unknown; error?: string }> = [];
+      let succeeded = 0;
+      let failed = 0;
+
+      for (let i = 0; i < actions.length; i++) {
+        if (ctx.signal?.aborted) {
+          throw new Error("Request aborted");
+        }
+        const item = actions[i];
+        const toolName = typeof item?.tool === "string" ? item.tool.trim() : "";
+        const toolArgs =
+          item?.args && typeof item.args === "object" && !Array.isArray(item.args)
+            ? (item.args as Record<string, unknown>)
+            : {};
+        const subSpec = TOOLS.find((t) => t.name === toolName);
+        const readOnly = Boolean(subSpec?.readOnly);
+
+        ctx.onBatchAction?.({
+          phase: "start",
+          index: i,
+          total: actions.length,
+          tool: toolName || "unknown",
+          args: toolArgs,
+          readOnly,
+        });
+        const itemT0 = performance.now();
+
+        if (!toolName) {
+          const errMsg = "Action is missing a valid tool name";
+          const durationMs = Number((performance.now() - itemT0).toFixed(2));
+          failed++;
+          results.push({ index: i, tool: "", ok: false, error: errMsg });
+          ctx.onBatchAction?.({
+            phase: "end",
+            index: i,
+            total: actions.length,
+            tool: "unknown",
+            args: toolArgs,
+            readOnly: false,
+            ok: false,
+            durationMs,
+            error: errMsg,
+            summary: errMsg,
+          });
+          if (stopOnError) break;
+          continue;
+        }
+        if (toolName === "batch_actions") {
+          const errMsg = "Nested batch_actions is not allowed";
+          const durationMs = Number((performance.now() - itemT0).toFixed(2));
+          failed++;
+          results.push({ index: i, tool: toolName, ok: false, error: errMsg });
+          ctx.onBatchAction?.({
+            phase: "end",
+            index: i,
+            total: actions.length,
+            tool: toolName,
+            args: toolArgs,
+            readOnly: false,
+            ok: false,
+            durationMs,
+            error: errMsg,
+            summary: errMsg,
+          });
+          if (stopOnError) break;
+          continue;
+        }
+
+        try {
+          const raw = await executeMcpTool(toolName, toolArgs, childCtx);
+          let clean: unknown = raw;
+          if (raw && typeof raw === "object" && !Array.isArray(raw) && "__audioAttachment" in raw) {
+            const { __audioAttachment: _stripped, ...rest } = raw as Record<string, unknown>;
+            clean = rest;
+          }
+          const durationMs = Number((performance.now() - itemT0).toFixed(2));
+          const json = JSON.stringify(clean);
+          const summary = json.length > 160 ? `${json.slice(0, 157)}…` : json;
+          succeeded++;
+          results.push({ index: i, tool: toolName, ok: true, result: clean });
+          ctx.onBatchAction?.({
+            phase: "end",
+            index: i,
+            total: actions.length,
+            tool: toolName,
+            args: toolArgs,
+            readOnly,
+            ok: true,
+            durationMs,
+            summary,
+          });
+        } catch (err) {
+          const errMsg = (err as Error).message;
+          const durationMs = Number((performance.now() - itemT0).toFixed(2));
+          failed++;
+          results.push({ index: i, tool: toolName, ok: false, error: errMsg });
+          ctx.onBatchAction?.({
+            phase: "end",
+            index: i,
+            total: actions.length,
+            tool: toolName,
+            args: toolArgs,
+            readOnly,
+            ok: false,
+            durationMs,
+            error: errMsg,
+            summary: errMsg,
+          });
+          if (stopOnError) break;
+        }
+      }
+
+      return {
+        total: actions.length,
+        succeeded,
+        failed,
+        results,
+      };
     },
   },
 ];

@@ -12,7 +12,8 @@ import { initProducerProfile, loadProducerProfile, saveProducerProfile } from ".
 import { SkillRegistry } from "../../src/core/skills/registry.js";
 import { SnapshotStore } from "../../src/core/snapshots/store.js";
 import { createDemoLiveHost } from "../../src/live/adapter.js";
-import type { ChatCompletionRequest, ChatCompletionResponse, LLMProvider } from "../../src/providers/types.js";
+import { pruneAgentMessages } from "../../src/providers/agent.js";
+import type { ChatCompletionRequest, ChatCompletionResponse, ChatMessage, LLMProvider } from "../../src/providers/types.js";
 
 test("v2 Studio Agent detects manual Live edits, enforces Plan vs Execute, and diffs cleanly", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-agent-"));
@@ -528,6 +529,278 @@ test("POST /api/v1/chat/:sessionId/abort and client disconnect immediately abort
     await stream2Promise;
     await new Promise<void>((r) => setTimeout(r, 80));
     assert.equal(lastSignal?.aborted, true);
+  } finally {
+    await srv.stop();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("pruneAgentMessages compacts old tool outputs and caps live audio attachments while preserving tool_call_id pairing", () => {
+  const bigJson = JSON.stringify({
+    ok: true,
+    handleId: "clip-1",
+    trackName: "Felt Piano",
+    notes: Array.from({ length: 80 }, (_, i) => ({ pitch: 60 + (i % 12), startTime: i * 0.5, duration: 0.5, velocity: 90 })),
+  });
+  const messages: ChatMessage[] = [
+    { role: "system", content: "You are Cadence." },
+    { role: "user", content: "Build a score." },
+  ];
+  // 6 tool steps + 3 audio attachment messages
+  for (let i = 1; i <= 6; i++) {
+    messages.push({
+      role: "assistant",
+      content: null,
+      tool_calls: [{ id: `tc_${i}`, type: "function", function: { name: "create_midi_clip", arguments: "{}" } }],
+    });
+    messages.push({
+      role: "tool",
+      tool_call_id: `tc_${i}`,
+      name: "create_midi_clip",
+      content: bigJson,
+    });
+    if (i === 1 || i === 3 || i === 5) {
+      messages.push({
+        role: "user",
+        content: `Listen clip ${i}`,
+        audioAttachments: [{ format: "mp3", dataBase64: "AAAA", label: `Clip ${i}` }],
+      });
+    }
+  }
+
+  const pruned = pruneAgentMessages(messages, { keepRecentToolSteps: 4, maxLiveAudioClips: 2, maxOldToolChars: 200 });
+  assert.equal(pruned.length, messages.length);
+
+  // Tool steps 1 and 2 are strictly older than the last 4 steps -> compacted
+  const tool1 = pruned.find((m) => m.role === "tool" && m.tool_call_id === "tc_1")!;
+  const tool2 = pruned.find((m) => m.role === "tool" && m.tool_call_id === "tc_2")!;
+  const tool3 = pruned.find((m) => m.role === "tool" && m.tool_call_id === "tc_3")!;
+  const tool6 = pruned.find((m) => m.role === "tool" && m.tool_call_id === "tc_6")!;
+  assert.ok(typeof tool1.content === "string" && tool1.content.length <= 200);
+  assert.match(tool1.content, /"handleId":"clip-1"/);
+  assert.ok(typeof tool2.content === "string" && tool2.content.length <= 200);
+  // Tool steps 3..6 are kept verbatim
+  assert.equal(tool3.content, bigJson);
+  assert.equal(tool6.content, bigJson);
+
+  // Audio clips: only the latest 2 (Clip 3 and Clip 5) keep audioAttachments; Clip 1 is stripped
+  const audioMsgs = pruned.filter((m) => m.role === "user" && typeof m.content === "string" && m.content.startsWith("Listen clip"));
+  assert.equal(audioMsgs.length, 3);
+  assert.equal(audioMsgs[0]!.audioAttachments, undefined);
+  assert.match(String(audioMsgs[0]!.content), /Earlier audio clip pruned/);
+  assert.equal(audioMsgs[1]!.audioAttachments?.length, 1);
+  assert.equal(audioMsgs[2]!.audioAttachments?.length, 1);
+});
+
+test("CadenceSessionAgent defaults Execute mode to 100 maxIterations", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-maxiter-"));
+  const host = createDemoLiveHost(tmp);
+  const snapshots = new SnapshotStore(tmp);
+  const skills = new SkillRegistry(tmp);
+  const cfg = createDefaultConfig();
+
+  const quickProvider: LLMProvider = {
+    id: "mock",
+    model: "mock-fast",
+    async complete(): Promise<ChatCompletionResponse> {
+      return { message: { content: "All set." } };
+    },
+  };
+
+  try {
+    const agent = new CadenceSessionAgent({
+      host,
+      snapshots,
+      skills,
+      storageDir: tmp,
+      getConfig: () => cfg,
+      providerOverride: quickProvider,
+    });
+    const res = await agent.runTurn({ prompt: "Check session", mode: "execute" });
+    assert.equal(res.maxIterations, 100);
+    assert.equal(res.outcome, "completed");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("CadenceSessionAgent expands batch_actions into individual tool_start/tool_end UI events and toolTrace entries", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-batch-ui-"));
+  const host = createDemoLiveHost(tmp);
+  const snapshots = new SnapshotStore(tmp);
+  const skills = new SkillRegistry(tmp);
+  const cfg = createDefaultConfig();
+
+  let turnCall = 0;
+  const batchProvider: LLMProvider = {
+    id: "mock",
+    model: "mock-batch",
+    async complete(): Promise<ChatCompletionResponse> {
+      turnCall++;
+      if (turnCall === 1) {
+        return {
+          message: {
+            content: null,
+            tool_calls: [
+              {
+                id: "call_batch_1",
+                type: "function",
+                function: {
+                  name: "batch_actions",
+                  arguments: JSON.stringify({
+                    actions: [
+                      { tool: "create_cue_point", args: { time_beats: 0, name: "Stillness" } },
+                      { tool: "create_cue_point", args: { time_beats: 32, name: "Event Horizon" } },
+                      { tool: "delete_device", args: { track_id: "NonExistentTrack", device_name: "Reverb" } },
+                    ],
+                  }),
+                },
+              },
+            ],
+          },
+        };
+      }
+      return { message: { content: "Batched cues added." } };
+    },
+  };
+
+  try {
+    const agent = new CadenceSessionAgent({
+      host,
+      snapshots,
+      skills,
+      storageDir: tmp,
+      getConfig: () => cfg,
+      providerOverride: batchProvider,
+    });
+    const events: Array<{ type: string; label: string; toolName?: string; ok?: boolean; batchIndex?: number; batchTotal?: number }> = [];
+    const res = await agent.runTurn({
+      prompt: "Add cues",
+      mode: "execute",
+      onEvent: (ev) => events.push({ type: ev.type, label: ev.label, toolName: ev.toolName, ok: ev.ok, batchIndex: ev.batchIndex, batchTotal: ev.batchTotal }),
+    });
+
+    const starts = events.filter((e) => e.type === "tool_start");
+    const ends = events.filter((e) => e.type === "tool_end");
+    assert.equal(starts.length, 3);
+    assert.equal(ends.length, 3);
+    assert.ok(!starts.some((e) => e.toolName === "batch_actions"), "Should not emit collapsed batch_actions tool_start");
+    assert.equal(starts[0]?.label, 'Adding cue "Stillness"');
+    assert.equal(starts[0]?.batchIndex, 1);
+    assert.equal(starts[0]?.batchTotal, 3);
+    assert.equal(starts[1]?.label, 'Adding cue "Event Horizon"');
+    assert.equal(starts[1]?.batchIndex, 2);
+    assert.equal(ends[0]?.ok, true);
+    assert.equal(ends[1]?.ok, true);
+    assert.equal(ends[2]?.ok, false);
+    assert.equal(res.toolTrace.length, 3);
+    assert.equal(res.toolTrace[0]?.name, "create_cue_point");
+    assert.equal(res.toolTrace[2]?.ok, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("POST /api/v1/chat/:sessionId/guide steers an active streaming run mid-steps and returns 409 when idle", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cadence-guide-"));
+  const host = createDemoLiveHost(tmp);
+  const snapshots = new SnapshotStore(tmp);
+  const cfg = createDefaultConfig();
+  cfg.bridgeEnabled = true;
+  cfg.bridgePort = 0;
+
+  let step1ReadyResolve: () => void = () => {};
+  let resumeStep2Resolve: () => void = () => {};
+  const step1Ready = new Promise<void>((r) => {
+    step1ReadyResolve = r;
+  });
+  const resumeStep2 = new Promise<void>((r) => {
+    resumeStep2Resolve = r;
+  });
+
+  let llmCall = 0;
+  let step2Messages: ChatMessage[] = [];
+  const steeringProvider: LLMProvider = {
+    id: "mock",
+    model: "mock-steer",
+    async complete(req: ChatCompletionRequest): Promise<ChatCompletionResponse> {
+      llmCall++;
+      if (llmCall === 1) {
+        return {
+          message: {
+            content: null,
+            tool_calls: [{ id: "tc_1", type: "function", function: { name: "get_session_overview", arguments: "{}" } }],
+          },
+        };
+      }
+      if (llmCall === 2) {
+        step1ReadyResolve();
+        await resumeStep2;
+        return {
+          message: {
+            content: null,
+            tool_calls: [{ id: "tc_2", type: "function", function: { name: "get_session_overview", arguments: "{}" } }],
+          },
+        };
+      }
+      step2Messages = [...req.messages];
+      return { message: { content: "Applied your steering guide." } };
+    },
+  };
+
+  const srv = new CadenceBridgeServer(host, snapshots, cfg, {
+    storageDir: tmp,
+    providerOverride: steeringProvider,
+  });
+
+  try {
+    const { url } = await srv.start();
+
+    // Idle session -> 409
+    const idleRes = await fetch(`${url}/api/v1/chat/guide-test/guide`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "Too early" }),
+    });
+    assert.equal(idleRes.status, 409);
+
+    // Start streaming run
+    const streamPromise = fetch(`${url}/api/v1/chat/stream`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: "guide-test", prompt: "Build score", mode: "execute" }),
+    });
+
+    await step1Ready;
+
+    // Send mid-run steering guide while step 2 is in flight
+    const guideRes = await fetch(`${url}/api/v1/chat/guide-test/guide`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.bridgeAdminToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "Make the piano softer and skip brass" }),
+    });
+    assert.equal(guideRes.status, 200);
+    const guideJson = (await guideRes.json()) as { ok: boolean; queued: boolean; pendingCount: number };
+    assert.equal(guideJson.ok, true);
+    assert.equal(guideJson.queued, true);
+    assert.equal(guideJson.pendingCount, 1);
+
+    resumeStep2Resolve();
+    const streamRes = await streamPromise;
+    const rawSse = await streamRes.text();
+
+    assert.match(rawSse, /event: guidance/);
+    assert.match(rawSse, /Make the piano softer and skip brass/);
+    assert.ok(
+      step2Messages.some(
+        (m) =>
+          m.role === "user" &&
+          typeof m.content === "string" &&
+          m.content.includes("LIVE PRODUCER STEERING GUIDE") &&
+          m.content.includes("Make the piano softer and skip brass"),
+      ),
+      "Next LLM step must receive the queued steering guide",
+    );
   } finally {
     await srv.stop();
     fs.rmSync(tmp, { recursive: true, force: true });

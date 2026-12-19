@@ -1016,19 +1016,32 @@ export async function captureAbletonAudio(opts: {
 
       if (oscConnected && opts.osc) {
         changedTransport = true;
-        if (opts.requireStoppedTransport) {
-          if (prevTransport?.loopEnabled) await opts.osc.setLoop(false);
+        if (!opts.requireStoppedTransport && typeof opts.osc.playRange === "function" && win.endBeat > win.startBeat) {
+          await opts.osc.playRange(win.startBeat, Math.max(1, win.endBeat - win.startBeat), opts.loopRegion !== false);
+          oscStartedPlayback = true;
+          await sleepMs(180);
         } else {
-          if (opts.loopRegion !== false && win.endBeat > win.startBeat) {
-            await opts.osc.setLoop(true, win.startBeat, Math.max(1, win.endBeat - win.startBeat)).catch(() => {});
+          if (typeof opts.osc.backToArranger === "function") {
+            await opts.osc.backToArranger().catch(() => {});
           }
+          if (opts.requireStoppedTransport) {
+            if (prevTransport?.loopEnabled) await opts.osc.setLoop(false);
+          } else {
+            if (opts.loopRegion !== false && win.endBeat > win.startBeat) {
+              await opts.osc.setLoop(true, win.startBeat, Math.max(1, win.endBeat - win.startBeat)).catch(() => {});
+            }
+          }
+          await opts.osc.setPlayhead(win.startBeat);
+          await sleepMs(80);
+          if (typeof opts.osc.continuePlaying === "function") {
+            await opts.osc.continuePlaying();
+          } else {
+            await opts.osc.play();
+          }
+          oscStartedPlayback = true;
+          // Give Live's audio engine a brief moment to start streaming before capture begins.
+          await sleepMs(160);
         }
-        await opts.osc.setPlayhead(win.startBeat);
-        await sleepMs(80);
-        await opts.osc.play();
-        oscStartedPlayback = true;
-        // Give Live's audio engine a brief moment to start streaming before capture begins.
-        await sleepMs(160);
       }
 
       if (opts._captureOverride) {

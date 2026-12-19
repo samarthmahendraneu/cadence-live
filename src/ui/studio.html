@@ -2354,6 +2354,7 @@
         <button id="overflowBtn" type="button" class="ghost icon-btn" aria-haspopup="menu" aria-expanded="false" title="More actions">⋯</button>
         <div class="popover-menu" id="overflowMenu" role="menu">
           <button class="menu-item" id="refreshBtn" type="button" role="menuitem">Refresh session</button>
+          <button class="menu-item" id="rescanLibBtn" type="button" role="menuitem">Rescan Plugins &amp; Library</button>
           <button class="menu-item" id="exportMidiBtn" type="button" role="menuitem">Export session MIDI (.mid)</button>
           <button class="menu-item" id="tokenSwitchBtn" type="button" role="menuitem">Connection &amp; Token…</button>
           <div class="menu-divider"></div>
@@ -2430,7 +2431,17 @@
                   <span>Live HUD</span>
                 </label>
               </div>
-              <button id="sendBtn" type="button" class="primary" disabled>Apply</button>
+              <div style="display:flex;align-items:center;gap:6px">
+                <button
+                  id="guideBtn"
+                  type="button"
+                  class="primary"
+                  style="display:none"
+                  disabled
+                  title="Steer Cadence mid-run (applies on the next step without restarting)"
+                >Guide</button>
+                <button id="sendBtn" type="button" class="primary" disabled>Apply</button>
+              </div>
             </div>
           </div>
           <div class="composer-footer">
@@ -2531,6 +2542,7 @@
       let sending = false;
       let activeAbort = null;
       let activeReader = null;
+      let activeLiveTurn = null;
       let isPlaying = false;
       let inspectorOpen = window.innerWidth >= 1120;
       let arrangementCollapsed = false;
@@ -2673,13 +2685,25 @@
 
       function syncSendButton() {
         const btn = $("sendBtn");
+        const guideBtn = $("guideBtn");
+        const input = $("promptInput");
+        const hasText = input.value.trim().length > 0;
         if (sending) {
           btn.disabled = false;
           btn.className = "stop-btn";
           btn.textContent = "Stop";
+          if (guideBtn) {
+            guideBtn.style.display = "inline-flex";
+            guideBtn.disabled = !hasText;
+          }
+          input.placeholder = "Steer Cadence mid-run (e.g. 'softer piano', 'skip brass', 'listen to bar 33')…";
           return;
         }
-        const hasText = $("promptInput").value.trim().length > 0;
+        if (guideBtn) {
+          guideBtn.style.display = "none";
+          guideBtn.disabled = true;
+        }
+        input.placeholder = "Describe the groove, harmony, mix, or arrangement edit…";
         btn.className = "primary";
         btn.disabled = !hasText;
         btn.textContent = planMode ? "Plan" : "Apply";
@@ -2824,16 +2848,30 @@
                 reasoningEl.style.display = "block";
                 reasoningEl.textContent = txt;
               }
+            } else if (ev.type === "guidance" && ev.label) {
+              const row = addEl(timeline, "div", "step-row");
+              const rl = addEl(row, "div", "step-row-left");
+              const mark = addEl(rl, "span", "step-mark-ok", "↪");
+              mark.style.color = "var(--accent)";
+              const lbl = addEl(rl, "span", "step-row-label", "Steered: " + ev.label);
+              lbl.style.color = "var(--accent)";
+              recordedSteps.push({ label: "Steered: " + ev.label, toolName: "guidance", ok: true, durationMs: 0 });
             } else if (ev.type === "tool_start") {
               actionLabel.textContent = ev.label || ev.toolName || "Working…";
               setChatStatus(actionLabel.textContent, "info");
               const row = addEl(timeline, "div", "step-row active");
               const rl = addEl(row, "div", "step-row-left");
               addEl(rl, "span", "step-mark-run");
-              addEl(rl, "span", "step-row-label", actionLabel.textContent);
+              const labelEl = addEl(rl, "span", "step-row-label", actionLabel.textContent);
+              const batchTag = ev.batchTotal && ev.batchTotal > 1 ? ev.batchIndex + "/" + ev.batchTotal : "";
+              if (batchTag) {
+                const tagEl = addEl(rl, "span", "mono muted", batchTag);
+                tagEl.style.fontSize = "10.5px";
+                tagEl.style.opacity = "0.75";
+              }
               const dur = addEl(row, "span", "mono muted", "");
-              activeRow = { row, rl, dur, label: actionLabel.textContent, toolName: ev.toolName };
-              recordedSteps.push({ label: actionLabel.textContent, toolName: ev.toolName, ok: true, durationMs: 0 });
+              activeRow = { row, rl, labelEl, dur, label: actionLabel.textContent, toolName: ev.toolName };
+              recordedSteps.push({ label: actionLabel.textContent, batchTag, toolName: ev.toolName, ok: true, durationMs: 0 });
             } else if (ev.type === "tool_end") {
               const ok = ev.ok !== false;
               const durText = typeof ev.durationMs === "number" ? Math.round(ev.durationMs) + "ms" : "";
@@ -2844,15 +2882,28 @@
                   mark.className = ok ? "step-mark-ok" : "step-mark-fail";
                   mark.textContent = ok ? "✓" : "✗";
                 }
+                if (!ok && ev.label && activeRow.labelEl) {
+                  activeRow.labelEl.textContent = ev.label;
+                }
                 activeRow.dur.textContent = durText;
                 const last = recordedSteps[recordedSteps.length - 1];
                 if (last) {
                   last.ok = ok;
+                  if (!ok && ev.label) last.label = ev.label;
                   last.durationMs = ev.durationMs || 0;
                 }
                 activeRow = null;
               }
             }
+            scrollStreamToBottom();
+          },
+          addQueuedGuide(text) {
+            const row = addEl(timeline, "div", "step-row");
+            const rl = addEl(row, "div", "step-row-left");
+            const mark = addEl(rl, "span", "mono", "↪");
+            mark.style.color = "var(--accent)";
+            const lbl = addEl(rl, "span", "step-row-label muted", "Guide queued: " + text);
+            lbl.style.fontStyle = "italic";
             scrollStreamToBottom();
           },
           finalize(run) {
@@ -2978,6 +3029,11 @@
               const rl = addEl(row, "div", "step-row-left");
               addEl(rl, "span", s.ok ? "step-mark-ok" : "step-mark-fail", s.ok ? "✓" : "✗");
               addEl(rl, "span", "step-row-label", s.label);
+              if (s.batchTag) {
+                const tagEl = addEl(rl, "span", "mono muted", s.batchTag);
+                tagEl.style.fontSize = "10.5px";
+                tagEl.style.opacity = "0.75";
+              }
               if (s.durationMs) addEl(row, "span", "mono muted", Math.round(s.durationMs) + "ms");
             }
           } else if (trace.length > 0) {
@@ -3515,9 +3571,7 @@
         const start = (sel.startBar - 1) * bpb;
         const length = (sel.endBar - sel.startBar + 1) * bpb;
         try {
-          await oscAction({ action: "set_loop", loop_enabled: true, loop_start: start, loop_length: length });
-          await oscAction({ action: "set_playhead", beat: start });
-          await oscAction({ action: "play" });
+          await oscAction({ action: "play_range", loop_start: start, loop_length: length, loop_enabled: true });
           setLocalPlayhead(start);
           isPlaying = true;
           $("oscPlayBtn").classList.toggle("is-playing", true);
@@ -3528,6 +3582,24 @@
         }
       }
 
+      async function soloTrackExclusive(targetTrack) {
+        if (!targetTrack) return;
+        const updates = [];
+        for (const t of cachedTracks) {
+          const wantSolo = t.handleId === targetTrack.handleId;
+          if (Boolean(t.solo) !== wantSolo) {
+            t.solo = wantSolo;
+            updates.push(
+              api("/api/v1/tracks/" + encodeURIComponent(t.handleId) + "/state", {
+                method: "POST",
+                body: { solo: wantSolo },
+              }).catch(() => {}),
+            );
+          }
+        }
+        renderArrangementPreview();
+        await Promise.all(updates);
+      }
       async function toggleTrackState(track, key) {
         const prev = Boolean(track[key]);
         track[key] = !prev;
@@ -3567,13 +3639,15 @@
 
         if (arrSel.type === "range") {
           const sel = arrSel;
-          const text = (sel.label ? sel.label + " · " : "") + "Bars " + sel.startBar + "–" + sel.endBar;
+          const isSingle = sel.startBar === sel.endBar;
+          const rangeText = isSingle ? "Bar " + sel.startBar : "Bars " + sel.startBar + "–" + sel.endBar;
+          const text = (sel.label ? sel.label + " · " : "") + rangeText;
           labelEl.textContent = text;
           labelEl.title = text;
           strip.setAttribute("aria-label", "Selected range " + text);
           const scope = sel.label ? "the " + sel.label + " section" : "the selected range";
-          const bars = "(bars " + sel.startBar + "–" + sel.endBar + ")";
-          btn("▶ Play", "", () => playRange(sel, geo.bpb), "Loop and play " + text);
+          const bars = isSingle ? "(bar " + sel.startBar + ")" : "(bars " + sel.startBar + "–" + sel.endBar + ")";
+          btn(isSingle ? "▶ Loop Bar" : "▶ Loop & Play", "", () => playRange(sel, geo.bpb), "Loop and play " + text);
           btn("🎧 Listen", "", () =>
             prefillPrompt("Listen to " + scope + " " + bars + " using listen_to_audio and critique the groove, balance, and transitions."),
           );
@@ -3591,6 +3665,10 @@
           labelEl.textContent = text;
           labelEl.title = text;
           strip.setAttribute("aria-label", "Selected clip " + text);
+          btn("▶ Solo & Loop", "", async () => {
+            await soloTrackExclusive(track);
+            await playRange({ startBar: span.startBar, endBar: span.endBar }, geo.bpb);
+          }, "Solo " + track.name + " and loop bars " + span.startBar + "–" + span.endBar);
           btn("✦ Edit clip", "arr-focus-primary", () =>
             prefillPrompt(
               'On track "' + track.name + '", edit clip "' + clip.name + '" (bars ' + span.startBar + "–" + span.endBar + "): ",
@@ -3650,8 +3728,14 @@
             renderArrangementPreview();
             return;
           }
-          if (d.moved) renderArrangementPreview();
-          else seekTo(Math.floor(beatAt(e.clientX)));
+          if (d.moved) {
+            renderArrangementPreview();
+          } else {
+            const clickedBar = barAt(e.clientX);
+            arrSel = { type: "range", startBar: clickedBar, endBar: clickedBar, label: "" };
+            renderArrangementPreview();
+            seekTo((clickedBar - 1) * geo.bpb);
+          }
         };
         zone.addEventListener("pointerup", (e) => finish(e, false));
         zone.addEventListener("pointercancel", (e) => finish(e, true));
@@ -4307,6 +4391,26 @@
         }
       }
 
+      async function sendGuide() {
+        if (!sending) return;
+        const text = $("promptInput").value.trim();
+        if (!text) return;
+        $("promptInput").value = "";
+        syncSendButton();
+        try {
+          await api("/api/v1/chat/" + encodeURIComponent(chatSessionId) + "/guide", {
+            method: "POST",
+            body: { message: text },
+          });
+          if (activeLiveTurn) activeLiveTurn.addQueuedGuide(text);
+          showToast("Steering guide queued — applies on next step", "ok");
+        } catch (e) {
+          $("promptInput").value = text;
+          syncSendButton();
+          showToast("Guide failed: " + e.message, "warn");
+        }
+      }
+
       /* ── Streaming SSE Chat Sender ──────────────────────────────────────── */
       async function sendPrompt() {
         if (sending) {
@@ -4339,6 +4443,7 @@
         syncSendButton();
 
         const liveTurn = createLiveTurn(text, mode);
+        activeLiveTurn = liveTurn;
         setChatStatus(mode === "plan" ? "Reading session & planning…" : "Reading session…", "info");
 
         let finalResult = null;
@@ -4454,6 +4559,7 @@
           setChatStatus(desc.footerText, desc.tone);
           if (isAbort) await refreshAll().catch(() => {});
         } finally {
+          activeLiveTurn = null;
           if (refreshTimer) clearTimeout(refreshTimer);
           sending = false;
           activeAbort = null;
@@ -4485,6 +4591,7 @@
           { label: "Toggle Mix A/B", hint: "Mix", run: () => $("abBtn").click() },
           { label: "Undo Last Snapshot", hint: "Restore", run: () => $("undoBtn").click() },
           { label: "Export Full Session MIDI (.mid)", hint: "Export", run: () => $("exportMidiBtn").click() },
+          { label: "Rescan Installed Plugins, Effects & Packs", hint: "Library", run: () => rescanLibraryUi() },
           { label: "Refresh Session", hint: "Sync", run: () => refreshAll() },
           ...SAMPLE_PROMPTS.map((p) => ({
             label: "Prompt: " + p.title,
@@ -4616,12 +4723,37 @@
 
       $("promptInput").addEventListener("input", syncSendButton);
       $("sendBtn").onclick = sendPrompt;
+      $("guideBtn").onclick = sendGuide;
       $("promptInput").addEventListener("keydown", (e) => {
         if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
           e.preventDefault();
-          sendPrompt();
+          if (sending) sendGuide();
+          else sendPrompt();
         }
       });
+
+      async function rescanLibraryUi() {
+        closeAllPopovers();
+        setChatStatus("Scanning installed plugins, effects & Packs…", "info");
+        try {
+          const res = await api("/api/v1/library/scan", { method: "POST", body: {} });
+          const msg =
+            "Indexed " +
+            (res.plugins || 0) +
+            " plugins, " +
+            (res.presets || 0) +
+            " presets/FX, " +
+            (res.kits || 0) +
+            " drum kits";
+          setChatStatus(msg, "ok");
+          showToast(msg, "ok");
+        } catch (e) {
+          setChatStatus("Rescan failed: " + e.message, "danger");
+          showToast("Rescan failed: " + e.message, "danger");
+        }
+      }
+
+      $("rescanLibBtn").onclick = () => rescanLibraryUi();
 
       $("refreshBtn").onclick = () => {
         closeAllPopovers();
