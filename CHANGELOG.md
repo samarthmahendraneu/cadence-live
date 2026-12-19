@@ -2,6 +2,34 @@
 
 All notable changes to **Cadence (`cadence-live`)** are documented here.
 
+## [2.1.0] - Sound Auditions, Windows Capture, Batch Actions, Mid-Step Steering & Pack/Plugin Auto-Indexing
+
+### Added
+- **Isolated Windows WASAPI Per-Process Audio Capture (`sidecar/cadence-audio-tap-windows/main.cpp`):**
+  - Native Windows process-loopback audio capture helper mirroring macOS `CadenceAudioTap` CLI/loopback contracts so Windows Live 12 users can run live audio listening with strict process isolation.
+- **Live Reference Listening, A/B/C Sound Auditions & Whole-Octave MIDI Register Fitting (`src/core/audio/audition.ts`, `src/live/instrument-audition.ts`, `src/core/music/register.ts`):**
+  - Added `listen_to_reference` for capturing live browser/app reference audio (excluding Ableton Live) alongside broadcast DSP telemetry.
+  - Added `audition_instrument_candidates` and `audition_samples` for level-matched A/B/C comparisons on the actual MIDI phrase before committing, plus `fit_register` / `octave_shift` register comparison.
+- **Sequential `batch_actions`, 100-Step Execute Limit & Mid-Turn Token/Audio Pruning (`src/bridge/mcp-handler.ts`, `src/providers/agent.ts`, `src/ui/studio.html`):**
+  - Added `batch_actions` (up to 60 sequential actions in one tool call) with live per-action `tool_start`/`tool_end` streaming in Web Studio and mid-batch abort on **Stop**.
+  - Added `pruneAgentMessages(...)` inside `runAgent` to compact older tool results and cap live `audioAttachments` during multi-step loops, reducing input tokens on large arrangements by ~75–85%, and raised Execute default `maxIterations` to **100** (Plan to **15**).
+- **Live Mid-Step Steering ("Guide") (`POST /api/v1/chat/:sessionId/guide`, `src/ui/studio.html`):**
+  - Steer Cadence mid-run while an agent turn is actively executing without stopping or restarting; queued steering notes apply on the very next step and appear inline in the Web Studio timeline.
+- **Universal Factory Packs, Effects & 3rd-Party Plugin Auto-Indexing (`src/core/library/indexer.ts`, `sidecar/CadenceOSC/cadence_osc.py`):**
+  - Indexes all installed Ableton Factory Pack `.adg`/`.adv` instruments, FX racks, and sampled/synthesized Pack Drum Kits (`search_pack_presets`, `load_drum_kit` via `CadenceOSC`), plus Core/User Library Audio & MIDI Effect Racks.
+  - Recursively scans nested vendor folders for VST3, AU (`.component`), and VST2 plugins with inferred `role` (`instrument`, `audio_effect`, `midi_effect`), merges live `CadenceOSC` `/cadence/browser/inventory` on startup for zero-CLI new installs, and adds `rescan_library`, `/api/v1/library/summary`, `/api/v1/library/scan`, and **Rescan Plugins & Library** in Web Studio.
+- **Track Mixer/Send Automation, Atomic `play_range` & Bar Solo/Loop (`sidecar/CadenceOSC/cadence_osc.py`, `src/ui/studio.html`):**
+  - Added `device_name: "mixer"` support (`volume`, `panning`, `send a`–`l`, `send 0`–`11`) to `osc_write_automation` on both Arrangement and Session View clips.
+  - Added atomic `/cadence/transport/play_range` (setting `back_to_arranger`, loop bracket, Insert Marker `start_time`, `current_song_time`, and `continue_playing` in one Live tick), single-bar ruler click looping, and 1-click clip **Solo & Loop** in Web Studio.
+- **Audio Art Direction Default Skill & Community Genre Skill Packs (`src/skills/`):**
+  - Added always-loaded `_audio-art-direction.md` default skill alongside `_core.md`, plus 4 community genre Skill Packs (`afroswing`, `dnb`, `rb`, `techno`) and expanded starter prompts in `docs/PROMPT_KIT.md`.
+
+### Fixed
+- **Bar-Targeted Playback Jumping Back to Bar 1:** Fixed `listen_to_audio` and Web Studio `playRange` by switching from `start_playing()` to atomic `play_range` / `back_to_arranger` + `continue_playing()` + Insert Marker `start_time`.
+- **Tool Reliability & Handle Resolution:** Enabled track-name resolution (`resolveRegularTrack`) across all 18 regular-track MCP handlers, raised Browser load timeout to 6s with non-exact fallback and Instruments/Packs priority, returned refreshed `clipId` after Arrangement automation, and upgraded Flip retry backoff to 2 retries (`80ms`, `180ms`).
+- **Deterministic Snapshot Pruning (`SnapshotStore`):** Enforced strictly monotonic millisecond timestamps in `SnapshotStore.save()` so rapid back-to-back saves within 1ms on fast CI runners always prune the true oldest snapshot.
+- **Drum Sample Categorization:** Recognized additional common drum one-shot filenames in `inferSampleCategory`.
+
 ## [2.0.0] - Live Multimodal Audio Listening, FX Chains & Agentic Studio
 
 ### Added

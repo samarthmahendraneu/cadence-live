@@ -13,6 +13,7 @@ import { ConfigManager, sanitizeConfigForDisplay } from "../../src/core/config.j
 import { decodeMidiFile, encodeMidiFile } from "../../src/core/midi/smf.js";
 import { isPrivateOrReservedIp, safeFetchText, SlidingWindowRateLimiter } from "../../src/core/security.js";
 import { SnapshotStore } from "../../src/core/snapshots/store.js";
+import { CADENCE_VERSION } from "../../src/core/version.js";
 import { createDemoLiveHost, InMemoryLiveHost, MemMidiClip, MemTrack } from "../../src/live/adapter.js";
 import { buildSessionContext, buildSiblingContext } from "../../src/live/context-builder.js";
 import { captureSessionSnapshot, restoreSessionSnapshot } from "../../src/live/mutations.js";
@@ -224,7 +225,7 @@ test("P1 regression: built dist/cli.mjs handles preceding flags, rejects bad con
     encoding: "utf8",
   });
   const parsedStatus = JSON.parse(statusOut) as { version: string };
-  assert.equal(parsedStatus.version, "2.0.0");
+  assert.equal(parsedStatus.version, CADENCE_VERSION);
 
   // Rejects invalid provider and returns clean JSON error when --json is passed
   let failed = false;

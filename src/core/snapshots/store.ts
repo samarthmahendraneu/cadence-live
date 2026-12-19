@@ -88,6 +88,7 @@ function computeSnapshotDigest(payload: Omit<SessionSnapshot, "sha256">): string
 export class SnapshotStore {
   readonly snapshotsDir: string;
   private readonly maxSnapshots: number;
+  private lastSaveMs = 0;
 
   constructor(storageDir: string, maxSnapshots = 50) {
     this.snapshotsDir = path.join(storageDir, "snapshots");
@@ -96,13 +97,16 @@ export class SnapshotStore {
 
   save(input: Omit<SessionSnapshot, "id" | "createdAt" | "sha256">): SessionSnapshot {
     fs.mkdirSync(this.snapshotsDir, { recursive: true, mode: 0o700 });
-    const ts = new Date().toISOString().replace(/[:.]/g, "-");
+    const nowMs = Math.max(Date.now(), this.lastSaveMs + 1);
+    this.lastSaveMs = nowMs;
+    const createdAt = new Date(nowMs).toISOString();
+    const ts = createdAt.replace(/[:.]/g, "-");
     const rand = crypto.randomBytes(3).toString("hex");
     const id = `snap_${ts}_${rand}`;
 
     const base: Omit<SessionSnapshot, "sha256"> = {
       id,
-      createdAt: new Date().toISOString(),
+      createdAt,
       ...input,
     };
     const full: SessionSnapshot = {
