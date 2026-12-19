@@ -47,6 +47,9 @@ import {
   clipColorForTrack,
   DEFAULT_TIME_SIGNATURE,
   inferTrackRole,
+  calculateSimplerTranspose,
+  noteNameAndOctaveToMidi,
+  noteNameToPitchClass,
   type MidiNote,
   type TrackRole,
 } from "../core/music/theory.js";
@@ -2349,6 +2352,48 @@ const TOOLS: McpToolSpec[] = [
         throw new Error(`Device "${simpler.name}" does not support replaceSample`);
       }
       await simpler.replaceSample(samplePath);
+
+      // Auto-detect sample root key from filename and calibrate Simpler Transpose
+      // so that MIDI C3 (60) plays at the sample's natural pitch.
+      // Supports filename patterns like: C4, C#3, Db3, C (defaults to C1)
+      const basename = path.basename(samplePath);
+      const nameWithoutExt = basename.replace(/\.[^/.]+$/, "");
+      const pitchRegex = /([A-Ga-g])(?:#|b)?(-?\d+)?$/i;
+      const pitchMatch = nameWithoutExt.match(pitchRegex);
+
+      if (pitchMatch) {
+        const noteLetter = pitchMatch[1].toUpperCase();
+        const accidental = pitchMatch[2]; // "#" or "b" or undefined
+        const octaveStr = pitchMatch[3];
+        const octave = octaveStr !== undefined ? Number(octaveStr) : 1; // default to C1 per issue convention
+
+        // Construct full note name for pitch class lookup (e.g. "C#", "Db")
+        const fullNoteName = accidental ? `${noteLetter}${accidental}` : noteLetter;
+        let rootMidi: number | undefined;
+        try {
+          rootMidi = noteNameAndOctaveToMidi(fullNoteName, octave);
+        } catch {
+          // If note name mapping fails, skip transpose calibration
+          rootMidi = undefined;
+        }
+
+        if (rootMidi !== undefined) {
+          const transpose = calculateSimplerTranspose(rootMidi);
+
+          // Find the Transpose parameter on the Simpler device and set it
+          const transposeParam = simpler.parameters.find(
+            (p: { name: string }) => p.name === "Transpose",
+          );
+          if (transposeParam) {
+            const clamped = Math.max(
+              transposeParam.min,
+              Math.min(transposeParam.max, transpose),
+            );
+            await transposeParam.setValue(clamped);
+          }
+        }
+      }
+
       return {
         trackName: track.name,
         deviceName: simpler.name,

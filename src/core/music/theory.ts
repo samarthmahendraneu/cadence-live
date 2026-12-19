@@ -116,6 +116,47 @@ export function inferTrackRole(trackName: string, isDrum: boolean): TrackRole {
   return "unknown";
 }
 
+/** Convert a note name (with optional accidental) to its pitch class (0-11). */
+export function noteNameToPitchClass(noteName: string): number {
+  const upper = noteName.trim().toUpperCase();
+  const baseMap: Record<string, number> = {
+    C: 0,
+    "C#": 1,
+    "D♭": 1,
+    D: 2,
+    "D#": 3,
+    "E♭": 3,
+    E: 4,
+    F: 5,
+    "F#": 6,
+    "G♭": 6,
+    G: 7,
+    "G#": 8,
+    "A♭": 8,
+    A: 9,
+    "A#": 10,
+    "B♭": 10,
+    B: 11,
+  };
+  if (upper in baseMap) return baseMap[upper];
+  throw new Error(`Unknown note name: ${noteName}`);
+}
+
+/** Convert a note name and octave to MIDI note number.
+ *  Ableton Live convention: C3 = MIDI 60, so midi = (octave + 2) * 12 + pitchClass. */
+export function noteNameAndOctaveToMidi(noteName: string, octave: number): number {
+  const pc = noteNameToPitchClass(noteName);
+  return (octave + 2) * 12 + pc;
+}
+
+/** Calculate the transpose value for Simpler so that MIDI C3 (60) plays at the sample's natural pitch.
+ *  transpose = 60 - rootMidiNumber, where rootMidiNumber is the sample's root note in MIDI notation.
+ *  Positive transpose means transpose up; negative means transpose down. */
+export function calculateSimplerTranspose(rootMidi: number): number {
+  // Ableton convention: C3 = MIDI 60
+  return 60 - rootMidi;
+}
+
 export function clipColorForTrack(trackName: string, isDrum: boolean): number {
   const role = inferTrackRole(trackName, isDrum);
   if (role === "drums") return CLIP_COLORS.drums;
